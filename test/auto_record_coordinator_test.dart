@@ -586,6 +586,58 @@ void main() {
     expect(rec.lastStartVideoPids, [4242, 4343]);
   });
 
+  test('mic polls during a slow start do not start a second recording',
+      () async {
+    // A video start awaits the server config and a window lookup, which
+    // can outlast the 2 s mic poll. A second start would fail with
+    // "already running" and its cleanup would kill the first recording.
+    await store.write(const AutoRecordSettings(
+      enabled: true,
+      allowlist: [
+        AllowlistEntry(
+          key: 'MSTeams',
+          displayName: 'Microsoft Teams',
+          kind: AllowlistKind.packagedPrefix,
+          videoEnabled: true,
+        ),
+      ],
+    ));
+    final gate = Completer<void>();
+    await coord.dispose();
+    coord = AutoRecordCoordinator(
+      micMonitor: mic,
+      outputMeter: meter,
+      recording: rec,
+      startRecording: ({
+        micEnabled,
+        systemMode,
+        processSourceName,
+        processSourcePid,
+        videoEnabled,
+        videoPids,
+      }) async {
+        rec.startCallCount++;
+        await gate.future;
+        rec.setState(rec.state.copyWith(started: true));
+      },
+      stopAndUpload: rec.stopAndUpload,
+      cancelRecording: rec.cancel,
+      store: store,
+      onSettingsChanged: () {},
+    );
+    coord.start();
+    final teams =
+        _u(key: 'MSTeams', kind: AllowlistKind.packagedPrefix, inUse: true);
+    mic.emit([teams]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    mic.emit([teams]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    gate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(rec.startCallCount, 1);
+    expect(coord.isAutoSession, isTrue);
+  });
+
   test('per-app video override beats the global default', () async {
     await store.write(const AutoRecordSettings(
       enabled: true,

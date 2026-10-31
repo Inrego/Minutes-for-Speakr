@@ -143,6 +143,12 @@ class AutoRecordCoordinator {
   bool _autoSession = false;
   bool get isAutoSession => _autoSession;
 
+  /// True while [_startAutoRecording] is awaiting the recorder. A video
+  /// start (server config + window lookup) can outlast the mic poll, and
+  /// a second start would fail as "already running" and tear down the
+  /// first recording in its failure cleanup.
+  bool _starting = false;
+
   /// Allowlist key (case-insensitive) of the app whose mic-acquire
   /// triggered the current auto-recording. Used to decide when "the
   /// trigger app released the mic" for stop-prompt purposes.
@@ -228,6 +234,7 @@ class AutoRecordCoordinator {
     // While a non-auto recording is in progress, do nothing.
     if (_recordingState.started && !_autoSession) return;
     if (!settings.enabled) return;
+    if (_starting) return;
 
     if (_autoSession &&
         (_recordingState.started || _recordingState.uploading)) {
@@ -264,7 +271,12 @@ class AutoRecordCoordinator {
       }
       final entry = _firstAllowlistMatch(settings.allowlist, user);
       if (entry == null) continue;
-      await _startAutoRecording(user, entry);
+      _starting = true;
+      try {
+        await _startAutoRecording(user, entry);
+      } finally {
+        _starting = false;
+      }
       return; // first match wins
     }
   }

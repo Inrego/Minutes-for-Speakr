@@ -51,6 +51,10 @@ class RecordingController extends StateNotifier<RecordingState> {
   final Ref _ref;
   LiveAudioRecorder _recorder = LiveAudioRecorderFactory.createSync();
   bool _recorderProbed = false;
+  /// Set while [start] is in flight. Starting can await the server and a
+  /// window lookup; a second start in that gap would hit "already
+  /// running" and its failure cleanup would stop the first recording.
+  bool _starting = false;
   Timer? _ticker;
   WindowController? _miniController;
   bool _ipcRegistered = false;
@@ -222,7 +226,30 @@ class RecordingController extends StateNotifier<RecordingState> {
     bool? videoEnabled,
     List<int>? videoPids,
   }) async {
-    if (state.started) return;
+    if (state.started || _starting) return;
+    _starting = true;
+    try {
+      await _start(
+        micEnabled: micEnabled,
+        systemMode: systemMode,
+        processSourceName: processSourceName,
+        processSourcePid: processSourcePid,
+        videoEnabled: videoEnabled,
+        videoPids: videoPids,
+      );
+    } finally {
+      _starting = false;
+    }
+  }
+
+  Future<void> _start({
+    bool? micEnabled,
+    SystemAudioMode? systemMode,
+    String? processSourceName,
+    int? processSourcePid,
+    bool? videoEnabled,
+    List<int>? videoPids,
+  }) async {
     state = state.copyWith(error: null);
 
     AutoRecordSettings? loadedSettings;
