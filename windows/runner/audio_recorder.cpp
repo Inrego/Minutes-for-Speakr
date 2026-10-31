@@ -1,6 +1,7 @@
 #include "audio_recorder.h"
 
 #include <Audioclient.h>
+#include <audiopolicy.h>
 #include <Avrt.h>
 #include <codecapi.h>
 #include <Mfapi.h>
@@ -13,6 +14,7 @@
 #include <ksmedia.h>
 #include <objbase.h>
 #include <Psapi.h>
+#include <TlHelp32.h>
 #include <appmodel.h>
 #include <wrl/client.h>
 #include <wrl/implements.h>
@@ -24,6 +26,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <unordered_map>
 #include <vector>
 
 #include "video_capture.h"
@@ -502,7 +505,155 @@ std::wstring Utf8ToWide(const std::string& s) {
   return w;
 }
 
+std::wstring ProcessImagePath(DWORD pid) {
+  HANDLE h = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!h) return L"";
+  wchar_t path[MAX_PATH];
+  DWORD len = MAX_PATH;
+  std::wstring out;
+  if (::QueryFullProcessImageNameW(h, 0, path, &len)) out.assign(path, len);
+  ::CloseHandle(h);
+  return out;
+}
+
+// Package family name ("MSTeams_8wekyb3d8bbwe"), or empty when the
+// process has no package identity.
+std::wstring ProcessPackageFamily(DWORD pid) {
+  HANDLE h = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!h) return L"";
+  UINT32 len = 0;
+  std::wstring out;
+  if (::GetPackageFamilyName(h, &len, nullptr) == ERROR_INSUFFICIENT_BUFFER &&
+      len > 0) {
+    std::wstring buf(len, L'\0');
+    if (::GetPackageFamilyName(h, &len, buf.data()) == ERROR_SUCCESS) {
+      if (!buf.empty() && buf.back() == L'\0') buf.pop_back();
+      out = buf;
+    }
+  }
+  ::CloseHandle(h);
+  return out;
+}
+
+std::wstring Basename(const std::wstring& path) {
+  size_t slash = path.find_last_of(L"\\/");
+  return slash == std::wstring::npos ? path : path.substr(slash + 1);
+}
+
+std::string WideToUtf8(const std::wstring& w) {
+  if (w.empty()) return "";
+  int len = ::WideCharToMultiByte(CP_UTF8, 0, w.data(),
+                                  static_cast<int>(w.size()), nullptr, 0,
+                                  nullptr, nullptr);
+  std::string s(len, '\0');
+  ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
+                        s.data(), len, nullptr, nullptr);
+  return s;
+}
+
 }  // namespace
+
+flutter::EncodableList SpeakrAudioRecorder::ListMicSessions() {
+  using Microsoft::WRL::ComPtr;
+  flutter::EncodableList out;
+
+  // PIDs with an active (streaming) session on any capture endpoint.
+  std::vector<DWORD> pids;
+  ComPtr<IMMDeviceEnumerator> enumer;
+  if (FAILED(::CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
+                                CLSCTX_ALL, IID_PPV_ARGS(&enumer)))) {
+    return out;
+  }
+  ComPtr<IMMDeviceCollection> devices;
+  if (FAILED(enumer->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE,
+                                        &devices))) {
+    return out;
+  }
+  UINT dev_count = 0;
+  devices->GetCount(&dev_count);
+  for (UINT d = 0; d < dev_count; ++d) {
+    ComPtr<IMMDevice> dev;
+    if (FAILED(devices->Item(d, &dev))) continue;
+    ComPtr<IAudioSessionManager2> mgr;
+    if (FAILED(dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL,
+                             nullptr, &mgr))) {
+      continue;
+    }
+    ComPtr<IAudioSessionEnumerator> sessions;
+    if (FAILED(mgr->GetSessionEnumerator(&sessions))) continue;
+    int count = 0;
+    sessions->GetCount(&count);
+    for (int i = 0; i < count; ++i) {
+      ComPtr<IAudioSessionControl> ctl;
+      if (FAILED(sessions->GetSession(i, &ctl))) continue;
+      AudioSessionState state = AudioSessionStateInactive;
+      if (FAILED(ctl->GetState(&state)) ||
+          state != AudioSessionStateActive) {
+        continue;
+      }
+      ComPtr<IAudioSessionControl2> ctl2;
+      if (FAILED(ctl.As(&ctl2))) continue;
+      if (ctl2->IsSystemSoundsSession() == S_OK) continue;
+      DWORD pid = 0;
+      if (FAILED(ctl2->GetProcessId(&pid)) || pid == 0) continue;
+      if (std::find(pids.begin(), pids.end(), pid) == pids.end()) {
+        pids.push_back(pid);
+      }
+    }
+  }
+  if (pids.empty()) return out;
+
+  // Parent map, to attribute helper processes to their app: the new
+  // Teams client captures in a WebView2 child, which has no package
+  // identity of its own.
+  std::unordered_map<DWORD, DWORD> parent_of;
+  HANDLE snap = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap != INVALID_HANDLE_VALUE) {
+    PROCESSENTRY32W pe = {};
+    pe.dwSize = sizeof(pe);
+    if (::Process32FirstW(snap, &pe)) {
+      do {
+        parent_of[pe.th32ProcessID] = pe.th32ParentProcessID;
+      } while (::Process32NextW(snap, &pe));
+    }
+    ::CloseHandle(snap);
+  }
+  auto parent = [&](DWORD pid) -> DWORD {
+    auto it = parent_of.find(pid);
+    return it == parent_of.end() ? 0 : it->second;
+  };
+
+  constexpr int kMaxHops = 6;
+  for (DWORD pid : pids) {
+    const std::wstring exe = ProcessImagePath(pid);
+    std::wstring family;
+    for (DWORD p = pid, hop = 0; p != 0 && hop < kMaxHops;
+         p = parent(p), ++hop) {
+      family = ProcessPackageFamily(p);
+      if (!family.empty()) break;
+    }
+    // Unpackaged WebView2 hosts: report the host exe as well.
+    std::wstring host;
+    if (IEqual(Basename(exe), L"msedgewebview2.exe")) {
+      for (DWORD p = parent(pid), hop = 0; p != 0 && hop < kMaxHops;
+           p = parent(p), ++hop) {
+        const std::wstring path = ProcessImagePath(p);
+        if (path.empty()) break;
+        if (!IEqual(Basename(path), L"msedgewebview2.exe")) {
+          host = path;
+          break;
+        }
+      }
+    }
+    out.push_back(EncodableValue(EncodableMap{
+        {EncodableValue("pid"), EncodableValue(static_cast<int64_t>(pid))},
+        {EncodableValue("exePath"), EncodableValue(WideToUtf8(exe))},
+        {EncodableValue("packageFamily"), EncodableValue(WideToUtf8(family))},
+        {EncodableValue("hostExePath"), EncodableValue(WideToUtf8(host))},
+    }));
+  }
+  return out;
+}
 
 std::vector<int> SpeakrAudioRecorder::FindProcessPids(
     const std::string& kind, const std::string& matchKey,
@@ -580,6 +731,10 @@ void SpeakrAudioRecorder::HandleMethodCall(
   }
   if (name == "supportsProcessLoopback") {
     result->Success(EncodableValue(SupportsProcessLoopback()));
+    return;
+  }
+  if (name == "listMicSessions") {
+    result->Success(EncodableValue(ListMicSessions()));
     return;
   }
   if (name == "supportsVideo") {

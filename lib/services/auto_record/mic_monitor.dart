@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:win32_registry/win32_registry.dart';
 
 import 'auto_record_settings.dart';
@@ -46,13 +47,18 @@ class _NoopMicMonitor implements MicMonitor {
 
 // ── Windows: registry poll ──────────────────────────────────────────────────
 
-/// Polls
-/// `HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\
-///  ConsentStore\microphone\` and the `NonPackaged\` subkey under it.
+/// Polls two sources and merges them (see [mergeMicUsers]):
 ///
-/// Each leaf has `LastUsedTimeStart` and `LastUsedTimeStop` (FILETIME
-/// stored as `REG_QWORD`). When `Start > Stop`, the app is currently
-/// using the mic.
+/// 1. Live WASAPI capture sessions from the native recorder
+///    (`listMicSessions`), which decide "in use right now". Windows 11
+///    moved mic usage history into an admin-only database and stopped
+///    updating the registry values below, so on current builds the
+///    registry alone never sees a meeting start.
+/// 2. `HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\
+///    ConsentStore\microphone\` and its `NonPackaged\` subkey. Each leaf
+///    has `LastUsedTimeStart` / `LastUsedTimeStop` (FILETIME as
+///    `REG_QWORD`); `Start > Stop` means in use. Kept as history and for
+///    builds that still update it.
 class _WindowsMicMonitor implements MicMonitor {
   _WindowsMicMonitor({required this.pollInterval}) {
     _timer = Timer.periodic(pollInterval, (_) => _tick());
@@ -66,6 +72,12 @@ class _WindowsMicMonitor implements MicMonitor {
   Timer? _timer;
   List<MicUser> _last = const [];
   bool _running = false;
+
+  static const _channel = MethodChannel('speakr.audio/recorder');
+
+  /// When each live session identity was first seen, so its `lastStart`
+  /// stays stable across polls. Keyed by [micUserId].
+  final Map<String, DateTime> _activeSince = {};
 
   static const _rootPath = r'Software\Microsoft\Windows\CurrentVersion'
       r'\CapabilityAccessManager\ConsentStore\microphone';
@@ -86,13 +98,32 @@ class _WindowsMicMonitor implements MicMonitor {
     if (_running) return;
     _running = true;
     try {
-      final list = _readAll();
+      final sessions = await _readSessions();
+      final list = mergeMicUsers(
+        registry: _readAll(),
+        sessions: sessions,
+        activeSince: _activeSince,
+        now: DateTime.now(),
+      );
       _last = list;
       _ctrl.add(list);
     } catch (e, st) {
       debugPrint('[mic-monitor] poll failed: $e\n$st');
     } finally {
       _running = false;
+    }
+  }
+
+  Future<List<MicSession>> _readSessions() async {
+    try {
+      final r = await _channel
+          .invokeListMethod<Map<Object?, Object?>>('listMicSessions');
+      return [for (final m in r ?? const []) MicSession.fromChannel(m)];
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException catch (e) {
+      debugPrint('[mic-monitor] listMicSessions failed: $e');
+      return const [];
     }
   }
 
@@ -215,14 +246,97 @@ class _WindowsMicMonitor implements MicMonitor {
     return DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toLocal();
   }
 
-  static String _basename(String path) {
-    final i = path.lastIndexOf('\\');
-    return i < 0 ? path : path.substring(i + 1);
+}
+
+String _basename(String path) {
+  final i = path.lastIndexOf('\\');
+  return i < 0 ? path : path.substring(i + 1);
+}
+
+String _packageDisplayName(String packageFamily) {
+  // Strip the publisher hash: `MSTeams_8wekyb3d8bbwe` → `MSTeams`.
+  final i = packageFamily.indexOf('_');
+  return i < 0 ? packageFamily : packageFamily.substring(0, i);
+}
+
+// ── Live sessions ────────────────────────────────────────────────────────────
+
+/// A process with an active capture session on some microphone, as
+/// reported by the native recorder.
+@immutable
+class MicSession {
+  const MicSession({
+    required this.exePath,
+    this.packageFamily = '',
+    this.hostExePath = '',
+  });
+
+  factory MicSession.fromChannel(Map<Object?, Object?> m) => MicSession(
+        exePath: m['exePath'] as String? ?? '',
+        packageFamily: m['packageFamily'] as String? ?? '',
+        hostExePath: m['hostExePath'] as String? ?? '',
+      );
+
+  final String exePath;
+
+  /// Package family of the process or its nearest packaged ancestor
+  /// (the new Teams captures in an unpackaged WebView2 child). Empty
+  /// when there is none.
+  final String packageFamily;
+
+  /// For an unpackaged `msedgewebview2.exe`, the exe hosting it.
+  final String hostExePath;
+}
+
+/// Identity used to merge registry and session entries.
+String micUserId(AllowlistKind kind, String key) =>
+    '${kind.name}:${key.toLowerCase()}';
+
+/// The registry entries, with every identity that has a live capture
+/// session marked in use (and added when the registry doesn't know it).
+/// [activeSince] remembers when each live identity was first seen so
+/// `lastStart` stays stable across polls; identities whose session
+/// ended are dropped from it.
+@visibleForTesting
+List<MicUser> mergeMicUsers({
+  required List<MicUser> registry,
+  required List<MicSession> sessions,
+  required Map<String, DateTime> activeSince,
+  required DateTime now,
+}) {
+  final live = <String, MicUser>{};
+  void add(AllowlistKind kind, String key, String displayName,
+      String? exePath) {
+    if (key.isEmpty) return;
+    final id = micUserId(kind, key);
+    if (live.containsKey(id)) return;
+    live[id] = MicUser(
+      key: key,
+      displayName: displayName,
+      kind: kind,
+      exePath: exePath,
+      lastStart: activeSince[id] ??= now,
+      lastStop: DateTime.fromMillisecondsSinceEpoch(0),
+    );
   }
 
-  static String _packageDisplayName(String packageFamily) {
-    // Strip the publisher hash: `MSTeams_8wekyb3d8bbwe` → `MSTeams`.
-    final i = packageFamily.indexOf('_');
-    return i < 0 ? packageFamily : packageFamily.substring(0, i);
+  for (final s in sessions) {
+    if (s.packageFamily.isNotEmpty) {
+      add(AllowlistKind.packagedPrefix, s.packageFamily,
+          _packageDisplayName(s.packageFamily), null);
+      continue;
+    }
+    for (final path in [s.exePath, s.hostExePath]) {
+      if (path.isEmpty) continue;
+      final base = _basename(path);
+      add(AllowlistKind.exeBasename, base, base, path);
+    }
   }
+  activeSince.removeWhere((id, _) => !live.containsKey(id));
+
+  final out = <MicUser>[
+    for (final r in registry) live.remove(micUserId(r.kind, r.key)) ?? r,
+  ];
+  out.addAll(live.values);
+  return out;
 }

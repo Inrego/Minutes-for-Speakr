@@ -84,6 +84,13 @@ class SpeakrAudioRecorder {
                                    const std::string& matchKey,
                                    const std::string& exePath);
 
+  // Processes with an active capture session on any microphone, for
+  // the auto-record mic monitor. Windows stopped updating the
+  // ConsentStore `LastUsedTime*` registry values (usage history moved
+  // to an admin-only database), so live WASAPI sessions are the source
+  // of truth for "who is using the mic right now".
+  flutter::EncodableList ListMicSessions();
+
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       channel_;
 
