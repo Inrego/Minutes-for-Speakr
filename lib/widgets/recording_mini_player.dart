@@ -95,9 +95,11 @@ class _Bar extends ConsumerWidget {
     final paused = state.paused;
     final uploading = state.uploading;
 
-    final eyebrow = isAutoSession
-        ? 'AUTO-RECORDING · ${triggerLabel ?? 'Recording'}'
-        : (paused ? 'PAUSED' : 'RECORDING');
+    final eyebrow = state.recorderFailed
+        ? 'RECORDER STOPPED'
+        : isAutoSession
+            ? 'AUTO-RECORDING · ${triggerLabel ?? 'Recording'}'
+            : (paused ? 'PAUSED' : 'RECORDING');
 
     void handleDiscard() {
       // Arm the global discard provider; the DiscardOverlay mounted in

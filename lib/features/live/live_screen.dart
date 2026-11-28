@@ -99,12 +99,15 @@ class _LiveScreenState extends ConsumerState<LiveScreen> {
               onShowMini: canOpenMini ? controller.openMini : null,
             ),
             const SizedBox(height: 4),
-            LiveIndicator(paused: state.paused),
+            LiveIndicator(
+              paused: state.paused,
+              stopped: state.recorderFailed,
+            ),
             const SizedBox(height: 18),
             RecordingTimer(text: state.formattedElapsed),
             const Spacer(),
             BreathingDot(
-              paused: state.paused || !state.started,
+              paused: state.paused || !state.started || state.recorderFailed,
               level: state.audioLevel,
             ),
             const Spacer(),
@@ -146,7 +149,9 @@ class _LiveScreenState extends ConsumerState<LiveScreen> {
             RecordingControls(
               paused: state.paused,
               busy: state.uploading,
-              onTogglePause: state.started ? controller.togglePause : null,
+              onTogglePause: state.started && !state.recorderFailed
+                  ? controller.togglePause
+                  : null,
               onStop: state.started ? controller.stopAndUpload : null,
               onDiscard: state.started && !state.uploading
                   ? _confirmDiscard

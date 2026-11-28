@@ -39,6 +39,7 @@ _RecordingState _$RecordingStateFromJson(Map<String, dynamic> json) =>
       videoWindowHwnd: (json['videoWindowHwnd'] as num?)?.toInt(),
       videoWindowTitle: json['videoWindowTitle'] as String?,
       autoStopSecondsLeft: (json['autoStopSecondsLeft'] as num?)?.toInt(),
+      recorderFailed: json['recorderFailed'] as bool? ?? false,
     );
 
 Map<String, dynamic> _$RecordingStateToJson(_RecordingState instance) =>
@@ -67,6 +68,7 @@ Map<String, dynamic> _$RecordingStateToJson(_RecordingState instance) =>
       'videoWindowHwnd': instance.videoWindowHwnd,
       'videoWindowTitle': instance.videoWindowTitle,
       'autoStopSecondsLeft': instance.autoStopSecondsLeft,
+      'recorderFailed': instance.recorderFailed,
     };
 
 const _$SystemAudioModeEnumMap = {

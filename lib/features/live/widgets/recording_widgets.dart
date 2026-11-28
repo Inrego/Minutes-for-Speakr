@@ -10,8 +10,11 @@ import '../../../widgets/tag_chip.dart';
 import '../recording_state.dart' show SystemAudioMode;
 
 class LiveIndicator extends StatefulWidget {
-  const LiveIndicator({super.key, required this.paused});
+  const LiveIndicator({super.key, required this.paused, this.stopped = false});
   final bool paused;
+
+  /// The recorder died mid-session; nothing is being captured.
+  final bool stopped;
   @override
   State<LiveIndicator> createState() => _LiveIndicatorState();
 }
@@ -34,7 +37,7 @@ class _LiveIndicatorState extends State<LiveIndicator>
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          widget.paused
+          widget.paused || widget.stopped
               ? const _Dot()
               : FadeTransition(
                   opacity: Tween(begin: 1.0, end: 0.3).animate(_ctrl),
@@ -42,7 +45,9 @@ class _LiveIndicatorState extends State<LiveIndicator>
                 ),
           const SizedBox(width: 8),
           Text(
-            widget.paused ? 'PAUSED' : 'LIVE',
+            widget.stopped
+                ? 'RECORDER STOPPED'
+                : (widget.paused ? 'PAUSED' : 'LIVE'),
             style: SpeakrText.mono(
               size: 11,
               color: SpeakrColors.recordingDot,

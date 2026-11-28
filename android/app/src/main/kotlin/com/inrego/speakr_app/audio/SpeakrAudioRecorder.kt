@@ -60,6 +60,9 @@ class SpeakrAudioRecorder private constructor(
         private const val CHANNELS = 2
         private const val BIT_RATE = 128_000
         private const val FRAMES_PER_CHUNK = 960  // 20 ms @ 48 kHz
+        // Consecutive failed mic reads before the session counts as
+        // broken. A failed read returns at once, so this is well under 1 s.
+        private const val MIC_READ_ERRORS_BEFORE_FAULT = 50
 
         @Volatile private var instance: SpeakrAudioRecorder? = null
 
@@ -101,6 +104,10 @@ class SpeakrAudioRecorder private constructor(
     // callback) and read by the session worker.
     private var outputPath: String? = null
     @Volatile private var lastError: String? = null
+    // Why a running session stopped capturing, for Dart's mid-session
+    // health check (issue #16). Setting it, unlike [lastError], doesn't
+    // make the worker delete the file, so Save can still upload it.
+    @Volatile private var sessionFault: String? = null
     @Volatile private var projection: MediaProjection? = null
     @Volatile private var pendingProjectionResult: ProjectionResult? = null
 
@@ -161,6 +168,9 @@ class SpeakrAudioRecorder private constructor(
         )
     }
 
+    /** Why the running session stopped capturing, or null while healthy. */
+    fun sessionError(): String? = if (isRecording()) sessionFault else null
+
     /**
      * Launch the OS consent flow and cache the result for the next
      * [start] call. Required before activating system-audio capture on
@@ -193,6 +203,7 @@ class SpeakrAudioRecorder private constructor(
                 stopRequested.set(false)
                 projectionRevoked.set(false)
                 lastError = null
+                sessionFault = null
                 lastLevel = 0.0
 
                 // System capture needs a MediaProjection — use the cached
@@ -218,7 +229,16 @@ class SpeakrAudioRecorder private constructor(
                     activeSinceMs = SystemClock.elapsedRealtime()
                 }
                 running.set(true)
-                sessionJob = scope.launch { runSession() }
+                sessionJob = scope.launch { runSession() }.also { job ->
+                    // The worker only ends on its own when something broke
+                    // (setup failed after start returned, or it threw);
+                    // Dart still thinks it is recording.
+                    job.invokeOnCompletion {
+                        if (!stopRequested.get() && sessionFault == null) {
+                            sessionFault = lastError ?: "The recorder stopped unexpectedly."
+                        }
+                    }
+                }
                 onDone(null)
             }
         }
@@ -402,6 +422,7 @@ class SpeakrAudioRecorder private constructor(
         val mixed = ShortArray(FRAMES_PER_CHUNK * 2)
         val codecInfo = MediaCodec.BufferInfo()
         var chunkCounter = 0L
+        var micReadErrors = 0
 
         while (!stopRequested.get()) {
             if (projectionRevoked.getAndSet(false)) {
@@ -425,6 +446,19 @@ class SpeakrAudioRecorder private constructor(
             }
             // Read mic mono → mixed stereo (duplicated to L+R).
             val micRead = mic.read(micBuf, 0, FRAMES_PER_CHUNK)
+            // A negative read (e.g. ERROR_DEAD_OBJECT) means the mic is
+            // gone; the loop would keep encoding silence, so tell Dart.
+            if (micRead < 0 && micEnabled.get()) {
+                if (++micReadErrors == MIC_READ_ERRORS_BEFORE_FAULT) {
+                    Log.w(TAG, "mic reads failing (code $micRead)")
+                    if (sessionFault == null) {
+                        sessionFault =
+                            "The microphone stopped delivering audio (error $micRead)."
+                    }
+                }
+            } else {
+                micReadErrors = 0
+            }
             val haveMic = micEnabled.get() && micRead > 0
             // Read system stereo.
             val sysRead = sysRecord?.read(sysBuf, 0, FRAMES_PER_CHUNK * 2) ?: 0

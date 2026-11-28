@@ -36,6 +36,7 @@ class MainActivity : FlutterFragmentActivity() {
                 "supportsSystemAudio" -> result.success(rec.supportsSystemAudio())
                 "isRecording" -> result.success(rec.isRecording())
                 "activeSession" -> result.success(rec.activeSession())
+                "getError" -> result.success(rec.sessionError())
                 "getLevel" -> result.success(rec.getLevel())
                 "requestSystemPermission" -> {
                     lifecycleScope.launch {

@@ -45,8 +45,14 @@ class RecordPluginAudioRecorder implements LiveAudioRecorder {
         return v;
       });
 
+  // The plugin answers isRecording false while paused (mic-off is a
+  // pause here too); a paused session is still recording.
   @override
-  Future<bool> isRecording() => _recorder.isRecording();
+  Future<bool> isRecording() async =>
+      await _recorder.isRecording() || await _recorder.isPaused();
+
+  @override
+  Future<String?> sessionError() async => null;
 
   @override
   Future<ActiveRecorderSession?> activeSession() async => null;

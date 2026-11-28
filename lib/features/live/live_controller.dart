@@ -20,6 +20,7 @@ import '../../routing/router.dart';
 import '../library/library_controller.dart';
 import 'mini/mini_ipc.dart';
 import 'mini/mini_window_native.dart';
+import 'recorder_health.dart';
 import 'recording_state.dart';
 import 'session_file.dart';
 
@@ -82,6 +83,9 @@ class RecordingController extends StateNotifier<RecordingState> {
   bool _ipcRegistered = false;
   DateTime? _recordingStartedAt;
   final _sessionFile = SessionFile();
+  final _health = RecorderHealth();
+  Timer? _healthTimer;
+  static const _healthCheckInterval = Duration(seconds: 3);
   StreamSubscription<double>? _audioLevelSub;
   DateTime _audioLevelLastPush = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -455,6 +459,7 @@ class RecordingController extends StateNotifier<RecordingState> {
         }
       });
       _subscribeAudioLevel();
+      _beginHealthChecks();
       state = state.copyWith(started: true);
       if (!kIsWeb && Platform.isWindows) {
         await _openMiniWindow();
@@ -547,7 +552,8 @@ class RecordingController extends StateNotifier<RecordingState> {
   }
 
   Future<void> togglePause() async {
-    if (!state.started) return;
+    // A dead recorder has nothing to pause; Save is the way out.
+    if (!state.started || state.recorderFailed) return;
     try {
       if (state.paused) {
         await _recorder.resume();
@@ -594,6 +600,48 @@ class RecordingController extends StateNotifier<RecordingState> {
   void _unsubscribeAudioLevel() {
     _audioLevelSub?.cancel();
     _audioLevelSub = null;
+  }
+
+  // ---------------- Recorder health ----------------
+
+  void _beginHealthChecks() {
+    _health.begin();
+    _healthTimer?.cancel();
+    _healthTimer = Timer.periodic(_healthCheckInterval, (_) => _checkHealth());
+  }
+
+  void _endHealthChecks() {
+    _healthTimer?.cancel();
+    _healthTimer = null;
+    _health.end();
+  }
+
+  Future<void> _checkHealth() async {
+    final recorder = _recorder;
+    final failure = await _health.check(() async => (
+          recording: await recorder.isRecording(),
+          error: await recorder.sessionError(),
+        ));
+    if (failure == null || !mounted) return;
+    _onRecorderFailed(failure);
+  }
+
+  /// The recorder stopped capturing while the session thought it was
+  /// live. Freeze the clock and meter and point the user at Save, which
+  /// uploads the file the recorder left behind (see [SessionFile]).
+  void _onRecorderFailed(String reason) {
+    _healthTimer?.cancel();
+    _healthTimer = null;
+    _ticker?.cancel();
+    _ticker = null;
+    _unsubscribeAudioLevel();
+    final sentence = RegExp(r'[.!?]$').hasMatch(reason) ? reason : '$reason.';
+    state = state.copyWith(
+      recorderFailed: true,
+      audioLevel: 0.0,
+      error: '$sentence Nothing more is being recorded. Tap Save to upload '
+          'what was captured.',
+    );
   }
 
   /// Toggle the mic source. Effective immediately on platforms with
@@ -690,6 +738,8 @@ class RecordingController extends StateNotifier<RecordingState> {
   Future<void> stopAndUpload() async {
     if (!state.started || state.uploading) return;
     state = state.copyWith(uploading: true);
+    // Save stops the recorder on purpose; it isn't a failure.
+    _endHealthChecks();
     try {
       // Stops the recorder on the first Save only; a retry after a failed
       // upload reuses the file that first stop finalized.
@@ -752,6 +802,7 @@ class RecordingController extends StateNotifier<RecordingState> {
   }
 
   Future<void> cancel() async {
+    _endHealthChecks();
     _ticker?.cancel();
     _ticker = null;
     _unsubscribeAudioLevel();
@@ -805,6 +856,7 @@ class RecordingController extends StateNotifier<RecordingState> {
 
   Future<void> _cleanupAfterFailure() async {
     _ref.read(liveSessionPathProvider.notifier).state = null;
+    _endHealthChecks();
     _ticker?.cancel();
     _ticker = null;
     _unsubscribeAudioLevel();
@@ -919,6 +971,7 @@ class RecordingController extends StateNotifier<RecordingState> {
 
   @override
   void dispose() {
+    _healthTimer?.cancel();
     _ticker?.cancel();
     _unsubscribeAudioLevel();
     _recorder.dispose();
