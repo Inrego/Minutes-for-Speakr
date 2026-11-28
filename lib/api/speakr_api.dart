@@ -51,15 +51,25 @@ class SpeakrApi {
     return RecordingPage.fromJson(res);
   }
 
-  // Uses the unofficial /api/recordings/{id} endpoint (no /v1) — it returns
-  // richer data than the v1 detail endpoint, including audio_duration.
+  // Prefers the unofficial /api/recordings/{id} endpoint (no /v1): it returns
+  // the transcription as JSON-encoded speaker segments, which the transcript
+  // tab renders per speaker. That route is a web-app route, not part of the
+  // documented API, so on some servers (older Speakr versions, or a reverse
+  // proxy that only forwards /api/v1) it answers with an HTML page or an
+  // error instead (issue #14). Then fall back to the documented v1 detail
+  // endpoint, whose transcription is plain formatted text.
   Future<Recording> getRecording(int id) async {
-    final res = await _request<Map<String, dynamic>>(
-      () => _dio.get<Map<String, dynamic>>(
-        '/recordings/$id',
-        options: Options(extra: {'useRootApi': true}),
-      ),
-    );
+    Map<String, dynamic> res;
+    try {
+      res = await _request<Map<String, dynamic>>(
+        () => _dio.get<Map<String, dynamic>>(
+          '/recordings/$id',
+          options: Options(extra: {'useRootApi': true}),
+        ),
+      );
+    } on SpeakrApiException {
+      res = await _get<Map<String, dynamic>>('/recordings/$id');
+    }
     return Recording.fromJson(_unwrap(res, 'recording'));
   }
 
@@ -349,7 +359,14 @@ class SpeakrApi {
   SpeakrApiException _toApiException(DioException e) {
     final code = e.response?.statusCode;
     final data = e.response?.data;
-    String msg = e.message ?? 'Network error';
+    // A 2xx body Dio can't cast to the requested type (e.g. an HTML page where
+    // JSON was expected) surfaces as an unknown-type DioException with no
+    // message and a TypeError as its error. Say so instead of "Network error".
+    String msg =
+        e.message ??
+        (e.error is TypeError
+            ? 'Unexpected response from server (not JSON)'
+            : 'Network error');
     if (data is Map<String, dynamic>) {
       msg = (data['error'] ?? data['message'] ?? msg).toString();
     } else if (data is String && data.isNotEmpty) {
