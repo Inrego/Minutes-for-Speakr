@@ -1,6 +1,8 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../audio/live_audio_recorder_factory.dart';
 import '../audio/native_live_audio_recorder.dart';
 import 'auto_record_settings.dart';
 import 'auto_record_settings_store.dart';
@@ -44,12 +46,16 @@ final outputMeterProvider = Provider<OutputMeter>((ref) {
 /// specific process tree (Windows ≥ build 20348). Settings screens
 /// gate the "Only this app's audio" option on this — when false,
 /// per-app sheets show only the all-system choice.
+///
+/// Probes without building a recorder to dispose: `dispose` reaches the
+/// one native recorder, so opening Settings mid-session stopped the
+/// recording (Windows) or left Save hanging (Android).
 final processLoopbackSupportedProvider = FutureProvider<bool>((ref) async {
-  final recorder = await LiveAudioRecorderFactory.createAsync();
+  if (kIsWeb || !Platform.isWindows) return false;
   try {
-    return recorder.supportsProcessLoopback;
-  } finally {
-    await recorder.dispose();
+    return (await NativeLiveAudioRecorder.probe()).supportsProcessLoopback;
+  } catch (_) {
+    return false;
   }
 });
 
