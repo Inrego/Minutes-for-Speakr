@@ -21,6 +21,7 @@ import '../library/library_controller.dart';
 import 'mini/mini_ipc.dart';
 import 'mini/mini_window_native.dart';
 import 'recording_state.dart';
+import 'session_file.dart';
 
 /// Events the controller asks the live UI to act on (since notifiers can't
 /// hold a [BuildContext]).
@@ -59,6 +60,7 @@ class RecordingController extends StateNotifier<RecordingState> {
   WindowController? _miniController;
   bool _ipcRegistered = false;
   DateTime? _recordingStartedAt;
+  final _sessionFile = SessionFile();
   StreamSubscription<double>? _audioLevelSub;
   DateTime _audioLevelLastPush = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -372,6 +374,7 @@ class RecordingController extends StateNotifier<RecordingState> {
             : null,
         videoHwnd: videoWindow?.hwnd,
       );
+      _sessionFile.begin(path);
       _recordingStartedAt = DateTime.now();
       _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!state.paused) {
@@ -615,7 +618,9 @@ class RecordingController extends StateNotifier<RecordingState> {
     if (!state.started || state.uploading) return;
     state = state.copyWith(uploading: true);
     try {
-      final path = await _recorder.stop();
+      // Stops the recorder on the first Save only; a retry after a failed
+      // upload reuses the file that first stop finalized.
+      final path = await _sessionFile.finish(_recorder.stop);
       _ticker?.cancel();
       _ticker = null;
       _unsubscribeAudioLevel();
@@ -685,6 +690,12 @@ class RecordingController extends StateNotifier<RecordingState> {
             await File(path).delete();
           } catch (_) {}
         }
+      } else if (_sessionFile.finishedPath case final path?) {
+        // Discarding after a failed upload: the recorder is already
+        // stopped, but its finished file is still in the cache.
+        try {
+          await File(path).delete();
+        } catch (_) {}
       }
     } catch (_) {}
 
@@ -803,6 +814,7 @@ class RecordingController extends StateNotifier<RecordingState> {
 
   void _resetSession() {
     _recordingStartedAt = null;
+    _sessionFile.clear();
     state = RecordingState(
       // Preserve capability flags across sessions — they don't change
       // at runtime and re-probing would waste a round trip.
