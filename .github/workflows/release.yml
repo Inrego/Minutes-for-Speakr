@@ -90,6 +90,10 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned: 3.50 deprecates package:flutter/material.dart (fails
+          # `flutter analyze` on every import) and requires Gradle 9.3.1+.
+          # Unpin as part of the material_ui / Gradle migration.
+          flutter-version: 3.47.9
           cache: true
 
       - name: Install dependencies
@@ -179,6 +183,10 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned: 3.50 deprecates package:flutter/material.dart (fails
+          # `flutter analyze` on every import) and requires Gradle 9.3.1+.
+          # Unpin as part of the material_ui / Gradle migration.
+          flutter-version: 3.47.9
           cache: true
 
       - name: Install dependencies

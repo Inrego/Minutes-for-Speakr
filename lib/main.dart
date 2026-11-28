@@ -17,6 +17,7 @@ import 'features/live/mini/mini_recorder_app.dart';
 import 'services/auto_record/auto_record_bootstrap.dart';
 import 'services/dev/dev_window_title.dart';
 import 'services/tray/tray_bridge.dart';
+import 'services/user_ca_trust.dart';
 
 Future<void> main(List<String> args) async {
   // Drop two error-level mpv log lines that media_kit / libmpv emit on every
@@ -55,6 +56,10 @@ Future<void> main(List<String> args) async {
     if (!kIsWeb && (Platform.isWindows || Platform.isLinux)) {
       JustAudioMediaKit.ensureInitialized();
     }
+
+    // Before any request: lets dart:io trust a private-CA server whose CA
+    // the user installed on the device (Android only; issue #15).
+    await trustUserInstalledCas();
 
     if (!kIsWeb && Platform.isAndroid) {
       await Workmanager().initialize(autoUploadCallbackDispatcher);
