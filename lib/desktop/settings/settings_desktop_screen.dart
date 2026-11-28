@@ -17,6 +17,8 @@ import '../../services/auto_start/auto_start_providers.dart';
 import '../../services/credentials_store.dart';
 import '../../services/preferences/time_format_preference.dart';
 import '../../services/preferences/time_format_providers.dart';
+import '../../services/recordings/live_recording_files.dart';
+import '../../features/settings/unsaved_recordings_screen.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../../utils/formatters.dart';
@@ -876,7 +878,56 @@ class _RecordingSection extends ConsumerWidget {
           ),
         if (!kIsWeb && Platform.isWindows) const _AutoStartField(),
         const _AutoUploadField(),
+        const _UnsavedRecordingsField(),
       ],
+    );
+  }
+}
+
+class _UnsavedRecordingsField extends ConsumerWidget {
+  const _UnsavedRecordingsField();
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final found = ref.watch(orphanRecordingsProvider).maybeWhen(
+          data: (l) => l.isEmpty ? 'None' : '${l.length} found',
+          orElse: () => '…',
+        );
+    return _Field(
+      label: 'Unsaved recordings',
+      hint: 'Live recordings on this device that were never uploaded.',
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Material(
+          color: Colors.white,
+          shape: RoundedRectangleBorder(
+            side: const BorderSide(color: SpeakrColors.line),
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(5),
+            onTap: () => context.push(UnsavedRecordingsScreen.route),
+            child: Container(
+              height: 34,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$found · Review…',
+                    style: SpeakrText.sans(size: 12, color: SpeakrColors.ink2),
+                  ),
+                  const SizedBox(width: 8),
+                  const SpeakrIconView(
+                    SpeakrIcon.chev,
+                    size: 14,
+                    color: SpeakrColors.ink2,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

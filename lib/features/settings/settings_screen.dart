@@ -16,6 +16,7 @@ import '../../services/auto_start/auto_start_providers.dart';
 import '../../services/credentials_store.dart';
 import '../../services/preferences/time_format_preference.dart';
 import '../../services/preferences/time_format_providers.dart';
+import '../../services/recordings/live_recording_files.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../../utils/formatters.dart';
@@ -23,6 +24,7 @@ import '../../widgets/mono_eyebrow.dart';
 import '../../widgets/settings_row.dart';
 import '../../widgets/speakr_icons.dart';
 import '../auto_upload/auto_upload_controller.dart';
+import 'unsaved_recordings_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -402,6 +404,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 SettingsRow(
                   label: 'Storage used',
                   value: formatBytes(_storageBytes),
+                ),
+                Consumer(
+                  builder: (context, ref, _) => SettingsRow(
+                    label: 'Unsaved recordings',
+                    subtitle: 'Live recordings on this device that were '
+                        'never uploaded.',
+                    value: ref.watch(orphanRecordingsProvider).maybeWhen(
+                          data: (l) => l.isEmpty ? 'None' : '${l.length}',
+                          orElse: () => '—',
+                        ),
+                    onTap: () =>
+                        context.push(UnsavedRecordingsScreen.route),
+                  ),
                 ),
               ],
             ),
