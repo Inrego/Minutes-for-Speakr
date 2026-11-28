@@ -514,6 +514,17 @@ class _FolderUploadEditScreenState
                   label: 'Filtering',
                   children: [
                     SettingsRow(
+                      label: 'Delete recordings after successful upload',
+                      subtitle: config.deleteAfterUpload
+                          ? 'The local file is removed once Speakr has it.'
+                          : 'Files stay in the folder; uploaded ones are '
+                              'remembered and not sent again.',
+                      toggleValue: config.deleteAfterUpload,
+                      onToggle: (v) => ref
+                          .read(folderConfigsControllerProvider)
+                          .setDeleteAfterUpload(config.id, v),
+                    ),
+                    SettingsRow(
                       label: 'Auto-delete shorter than',
                       value: config.autoDeleteShorterThanSeconds == null
                           ? 'Off'

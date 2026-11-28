@@ -22,6 +22,7 @@ class FolderUploadConfig {
     this.minSpeakers,
     this.maxSpeakers,
     this.autoDeleteShorterThanSeconds,
+    this.deleteAfterUpload = false,
   });
 
   /// Mints a fresh entry with a locally-unique id. Used by the UI when
@@ -52,6 +53,11 @@ class FolderUploadConfig {
       maxSpeakers: (json['maxSpeakers'] as num?)?.toInt(),
       autoDeleteShorterThanSeconds:
           (json['autoDeleteShorterThanSeconds'] as num?)?.toInt(),
+      // Migration rule: configs saved before this setting existed have no
+      // key, and the worker always deleted after upload back then. Absent
+      // therefore means ON, so updating changes nothing for existing users.
+      // New entries are written with an explicit value (default OFF).
+      deleteAfterUpload: json['deleteAfterUpload'] as bool? ?? true,
     );
   }
 
@@ -94,6 +100,13 @@ class FolderUploadConfig {
   /// auto-upload worker without being uploaded. `null` disables the check.
   final int? autoDeleteShorterThanSeconds;
 
+  /// Delete the source file once it has been uploaded successfully. When
+  /// off, the file stays in the folder and the store's uploaded-file
+  /// record (path + size + mtime) stops later scans re-uploading it.
+  /// Defaults to false for new entries; legacy JSON without the key loads
+  /// as true (see [FolderUploadConfig.fromJson]).
+  final bool deleteAfterUpload;
+
   bool get hasFolder =>
       (folderPath != null && folderPath!.isNotEmpty) || treeUri != null;
   bool get parsingEnabled => parsePresetId != null;
@@ -120,6 +133,8 @@ class FolderUploadConfig {
         if (maxSpeakers != null) 'maxSpeakers': maxSpeakers,
         if (autoDeleteShorterThanSeconds != null)
           'autoDeleteShorterThanSeconds': autoDeleteShorterThanSeconds,
+        // Always written: its absence is what marks a legacy config.
+        'deleteAfterUpload': deleteAfterUpload,
       };
 
   FolderUploadConfig copyWith({
@@ -137,6 +152,7 @@ class FolderUploadConfig {
     Object? minSpeakers = _sentinel,
     Object? maxSpeakers = _sentinel,
     Object? autoDeleteShorterThanSeconds = _sentinel,
+    bool? deleteAfterUpload,
   }) {
     return FolderUploadConfig(
       id: id ?? this.id,
@@ -169,6 +185,7 @@ class FolderUploadConfig {
       autoDeleteShorterThanSeconds: autoDeleteShorterThanSeconds == _sentinel
           ? this.autoDeleteShorterThanSeconds
           : autoDeleteShorterThanSeconds as int?,
+      deleteAfterUpload: deleteAfterUpload ?? this.deleteAfterUpload,
     );
   }
 }

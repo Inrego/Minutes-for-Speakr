@@ -59,6 +59,8 @@ SpeakrApi buildBackgroundApi() {
   return SpeakrApi(dio);
 }
 
+const Duration _kStableRestat = Duration(seconds: 5);
+
 /// Decides whether a file is safe to upload right now. Skips files that
 /// were modified within the last 30s (likely still being written) and
 /// files whose size changes across a 5s re-stat (definitely still being
@@ -66,7 +68,7 @@ SpeakrApi buildBackgroundApi() {
 Future<AutoUploadOutcome> _checkFileStable(
   AutoUploadFile file, {
   Duration grace = const Duration(seconds: 30),
-  Duration restatAfter = const Duration(seconds: 5),
+  Duration restatAfter = _kStableRestat,
 }) async {
   final first = await file.stat();
   if (first == null) return AutoUploadOutcome.skippedStillWriting;
@@ -330,15 +332,10 @@ String _durationErrorMessage(AutoUploadFile file, String detail) {
 
 Future<String?> _fileSignature(AutoUploadFile file) async {
   try {
-    final stat = await file.stat();
-    return stat?.size.toString();
+    return (await file.stat())?.uploadSignature;
   } catch (_) {
     return null;
   }
-}
-
-bool _signatureMatches(String? stored, String current) {
-  return stored == current || (stored?.startsWith('$current:') ?? false);
 }
 
 String _deleteAfterUploadErrorMessage(AutoUploadFile file, Object detail) {
@@ -395,17 +392,20 @@ Future<DateTime> _resolveDateTime(
 class _UploadAndDeleteResult {
   const _UploadAndDeleteResult({
     required this.recording,
-    required this.deleted,
     this.deleteError,
   });
 
   final Recording recording;
-  final bool deleted;
+
+  /// Non-null when [FolderUploadConfig.deleteAfterUpload] asked for a
+  /// delete and it failed.
   final Object? deleteError;
 }
 
 /// Uploads one file via [api], using [config] to derive datetime and
-/// other multipart fields. Deletes the local file on success.
+/// other multipart fields. On success the local file is deleted when
+/// [FolderUploadConfig.deleteAfterUpload] is on; otherwise it is kept and
+/// recorded as uploaded so later scans skip it.
 ///
 /// The upload always goes through a staged temp copy ([staged] if the
 /// caller already made one for the duration probe, otherwise a fresh
@@ -442,6 +442,14 @@ Future<_UploadAndDeleteResult> _uploadAndDelete(
   } finally {
     if (staged != null) await _deleteUploadCopy(staged);
   }
+  if (!config.deleteAfterUpload) {
+    if (store != null && signature != null) {
+      await store.markUploadedFile(file.key, signature);
+      await store.clearFileError(file.key);
+    }
+    _logAutoUpload('uploaded and kept ${file.displayPath}');
+    return _UploadAndDeleteResult(recording: recording);
+  }
   final deleteError = await deleteLocalAutoUploadFile(file);
   if (deleteError == null) {
     if (store != null) {
@@ -462,7 +470,6 @@ Future<_UploadAndDeleteResult> _uploadAndDelete(
   }
   return _UploadAndDeleteResult(
     recording: recording,
-    deleted: deleteError == null,
     deleteError: deleteError,
   );
 }
@@ -529,7 +536,13 @@ Future<Recording> uploadOneFile(
 /// retry signal, but we deliberately return `true` even when individual
 /// files failed — failed files stay on disk and the next scan re-tries
 /// them, so a `Result.retry()` would just double-schedule.
-Future<bool> runAutoUploadScan({required String trigger}) async {
+///
+/// [api] and [stableRestat] are test seams; production callers omit them.
+Future<bool> runAutoUploadScan({
+  required String trigger,
+  @visibleForTesting SpeakrApi? api,
+  @visibleForTesting Duration stableRestat = _kStableRestat,
+}) async {
   final store = await AutoUploadSettingsStore.open();
   await store.reload();
   final configs = store
@@ -551,7 +564,7 @@ Future<bool> runAutoUploadScan({required String trigger}) async {
   final result = AutoUploadResult(trigger: trigger);
   try {
     await store.reload();
-    final api = buildBackgroundApi();
+    api ??= buildBackgroundApi();
 
     // Enumerate each folder once; the listing feeds both the stale-entry
     // prune and the processing loop below.
@@ -603,8 +616,12 @@ Future<bool> runAutoUploadScan({required String trigger}) async {
         File? staged;
         try {
           final signature = await _fileSignature(file);
-          if (signature != null &&
-              _signatureMatches(uploadedFiles[file.key], signature)) {
+          if (uploadedSignatureMatches(uploadedFiles[file.key], signature)) {
+            if (!config.deleteAfterUpload) {
+              // Uploaded on an earlier scan and kept on purpose.
+              result.skipped++;
+              continue;
+            }
             final deleteError = await deleteLocalAutoUploadFile(file);
             if (deleteError == null) {
               await store.clearUploadedFile(file.key);
@@ -622,7 +639,8 @@ Future<bool> runAutoUploadScan({required String trigger}) async {
             result.skipped++;
             continue;
           }
-          final stable = await _checkFileStable(file);
+          final stable =
+              await _checkFileStable(file, restatAfter: stableRestat);
           if (stable != AutoUploadOutcome.uploaded) {
             result.skipped++;
             continue;
@@ -673,7 +691,7 @@ Future<bool> runAutoUploadScan({required String trigger}) async {
             staged: handoff,
           );
           result.uploaded++;
-          if (!upload.deleted) {
+          if (upload.deleteError != null) {
             result.failed++;
             result.lastError =
                 'Uploaded but could not delete '

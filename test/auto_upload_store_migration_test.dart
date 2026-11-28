@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:speakr_app/features/auto_upload/auto_upload_settings.dart';
 import 'package:speakr_app/features/auto_upload/auto_upload_settings_store.dart';
 
 const _tree =
@@ -70,6 +71,62 @@ void main() {
       expect(remap, isEmpty);
       await store.remapFileKeys(remap);
       expect(store.readFileErrors(), {'/a/b.m4a': 'x'});
+    });
+  });
+
+  group('deleteAfterUpload migration', () {
+    final legacyFolders = jsonEncode([
+      {'id': 'legacy', 'enabled': true, 'folderPath': '/calls'},
+    ]);
+
+    test('legacy saved config without the key loads as ON', () async {
+      final store = await openWith({'auto_upload.folders': legacyFolders});
+      expect(store.readAll().single.deleteAfterUpload, isTrue);
+    });
+
+    test('migrated value is persisted explicitly on the next write', () async {
+      final store = await openWith({'auto_upload.folders': legacyFolders});
+      await store.writeAll(store.readAll());
+      final prefs = await SharedPreferences.getInstance();
+      final raw = jsonDecode(prefs.getString('auto_upload.folders')!) as List;
+      expect((raw.single as Map)['deleteAfterUpload'], isTrue);
+      expect(store.readAll().single.deleteAfterUpload, isTrue);
+    });
+
+    test('a new folder entry defaults to OFF and stays OFF', () async {
+      final store = await openWith({});
+      await store.writeAll([FolderUploadConfig.newEntry(folderPath: '/x')]);
+      expect(store.readAll().single.deleteAfterUpload, isFalse);
+    });
+
+    test('explicit values round-trip and copyWith toggles', () {
+      const off = FolderUploadConfig(id: '1');
+      expect(off.deleteAfterUpload, isFalse);
+      expect(
+        FolderUploadConfig.fromJson(off.toJson()).deleteAfterUpload,
+        isFalse,
+      );
+      final on = off.copyWith(deleteAfterUpload: true);
+      expect(FolderUploadConfig.fromJson(on.toJson()).deleteAfterUpload, isTrue);
+      expect(on.copyWith(tagId: 3).deleteAfterUpload, isTrue);
+    });
+  });
+
+  group('uploadedSignatureMatches', () {
+    test('size:mtime signatures must match exactly', () {
+      expect(uploadedSignatureMatches('10:1000', '10:1000'), isTrue);
+      expect(uploadedSignatureMatches('10:1000', '10:2000'), isFalse);
+      expect(uploadedSignatureMatches('10:1000', '11:1000'), isFalse);
+    });
+
+    test('a legacy size-only marker matches on size', () {
+      expect(uploadedSignatureMatches('10', '10:1000'), isTrue);
+      expect(uploadedSignatureMatches('10', '100:1000'), isFalse);
+    });
+
+    test('missing values never match', () {
+      expect(uploadedSignatureMatches(null, '10:1'), isFalse);
+      expect(uploadedSignatureMatches('10:1', null), isFalse);
     });
   });
 }
