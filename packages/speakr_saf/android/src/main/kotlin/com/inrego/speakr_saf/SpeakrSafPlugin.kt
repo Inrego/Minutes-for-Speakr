@@ -19,7 +19,8 @@ import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
 /**
- * Storage Access Framework bridge for the auto-upload feature.
+ * Storage Access Framework bridge for the auto-upload feature, plus the
+ * share sheet used by "Save as…" (see SpeakrShareProvider).
  *
  * Registered through GeneratedPluginRegistrant, so it is attached both to the
  * UI engine (where the folder picker needs an Activity) and to the
@@ -125,6 +126,21 @@ class SpeakrSafPlugin :
                 val uri = requireArg(call, "documentUri")
                 val dest = requireArg(call, "destinationPath")
                 copyToFile(Uri.parse(uri), File(dest))
+            }
+            "prepareShareDir" -> background(result) { prepareShareDir().absolutePath }
+            "shareFile" -> background(result) {
+                val path = requireArg(call, "path")
+                shareFile(File(path), call.argument<String>("chooserTitle"))
+                null
+            }
+            "shareDocument" -> background(result) {
+                val uri = requireArg(call, "documentUri")
+                shareDocument(
+                    Uri.parse(uri),
+                    call.argument<String>("name") ?: "recording",
+                    call.argument<String>("chooserTitle"),
+                )
+                null
             }
             "deleteDocument" -> background(result) {
                 val uri = requireArg(call, "documentUri")
@@ -309,6 +325,82 @@ class SpeakrSafPlugin :
                 "lastModified" to (if (c.isNull(4)) 0L else c.getLong(4)),
             )
         }
+    }
+
+    // ── Share sheet ───────────────────────────────────────────────────────────
+
+    /**
+     * Empties `<cache>/speakr_share/` and returns a fresh sub-directory to
+     * stage one export in. Earlier exports are only cleared here (not when
+     * the share sheet closes) because the receiving app may read the file
+     * lazily after we hand it over; the cache location lets Android purge
+     * leftovers under storage pressure.
+     */
+    private fun prepareShareDir(): File {
+        val root = SpeakrShareProvider.shareRoot(context)
+        root.deleteRecursively()
+        val dir = File(root, System.currentTimeMillis().toString())
+        if (!dir.mkdirs()) throw java.io.IOException("Could not create $dir")
+        return dir
+    }
+
+    /** Opens the share sheet for [file], copying it into the share dir first if needed. */
+    private fun shareFile(file: File, chooserTitle: String?) {
+        if (!file.isFile) throw java.io.FileNotFoundException("Missing: $file")
+        val root = SpeakrShareProvider.shareRoot(context).canonicalFile
+        val staged = if (file.canonicalFile.relativeToOrNull(root) != null) {
+            file
+        } else {
+            val target = File(prepareShareDir(), file.name)
+            file.copyTo(target, overwrite = true)
+            target
+        }
+        launchShare(
+            SpeakrShareProvider.uriFor(context, staged),
+            SpeakrShareProvider.mimeTypeFor(staged.name),
+            staged.name,
+            chooserTitle,
+        )
+    }
+
+    /** Shares a SAF document directly, re-granting our read access to the target app. */
+    private fun shareDocument(documentUri: Uri, name: String, chooserTitle: String?) {
+        val mime = context.contentResolver.getType(documentUri)
+            ?: SpeakrShareProvider.mimeTypeFor(name)
+        launchShare(documentUri, mime, name, chooserTitle)
+    }
+
+    private fun launchShare(uri: Uri, mimeType: String, name: String, chooserTitle: String?) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_TITLE, name)
+            // ClipData makes the read grant reach the chosen target on API 29+.
+            clipData = android.content.ClipData.newUri(context.contentResolver, name, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(send, chooserTitle).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var failure: Throwable? = null
+        main.post {
+            try {
+                val activity = activityBinding?.activity
+                if (activity != null) {
+                    activity.startActivity(chooser)
+                } else {
+                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(chooser)
+                }
+            } catch (t: Throwable) {
+                failure = t
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await()
+        failure?.let { throw it }
     }
 
     /** Streams the document's bytes into [dest]; returns bytes written. */

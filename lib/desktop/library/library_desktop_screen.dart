@@ -9,7 +9,9 @@ import '../../api/models.dart';
 import '../../features/auto_upload/auto_upload_controller.dart';
 import '../../features/auto_upload/auto_upload_settings_store.dart';
 import '../../features/auto_upload/auto_upload_worker.dart';
+import '../../features/auto_upload/export_pending_file.dart';
 import '../../features/library/library_controller.dart';
+import '../../services/export/audio_exporter.dart';
 import '../../services/preferences/time_format_preference.dart';
 import '../../services/preferences/time_format_providers.dart';
 import '../../theme/colors.dart';
@@ -749,6 +751,67 @@ mixin _PendingActionsMixin<T extends ConsumerStatefulWidget>
     if (scanError != null) return () => _showScanError(scanError);
     return () => _confirmAndUpload();
   }
+
+  /// Wraps a pending row/card in the local-file action menu (the row's own
+  /// action plus "Save as…"). [builder] gets the menu toggle (wire it to
+  /// right-click and a ⋯ button), or null when export is unsupported.
+  Widget _withActions({
+    required String? scanError,
+    required Widget Function(VoidCallback? toggle) builder,
+  }) {
+    if (!ref.watch(audioExporterProvider).isSupported) return builder(null);
+    final primary = _tapHandler(scanError: scanError);
+    return DesktopActionMenu(
+      items: [
+        if (primary != null)
+          DesktopActionItem(
+            icon: scanError != null ? SpeakrIcon.flag : SpeakrIcon.refresh,
+            label: scanError != null ? 'View error' : 'Upload now',
+            onTap: primary,
+          ),
+        DesktopActionItem(
+          icon: SpeakrIcon.download,
+          label: 'Save as…',
+          subtitle: 'Save a copy to a folder',
+          onTap: () => savePendingFileAs(context, pendingFile.file),
+        ),
+      ],
+      builder: (_, toggle) => builder(toggle),
+    );
+  }
+}
+
+/// Small ⋯ trigger for the pending row/card menu. Only shown on hover, but
+/// keeps its space so the row does not shift.
+class _PendingMoreButton extends StatelessWidget {
+  const _PendingMoreButton({required this.visible, required this.onTap});
+  final bool visible;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Visibility(
+      visible: visible,
+      maintainSize: true,
+      maintainAnimation: true,
+      maintainState: true,
+      child: Tooltip(
+        message: 'More',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(4),
+          onTap: onTap,
+          child: const Padding(
+            padding: EdgeInsets.all(2),
+            child: SpeakrIconView(
+              SpeakrIcon.more,
+              size: 16,
+              color: SpeakrColors.ink2,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _PendingListRow extends ConsumerStatefulWidget {
@@ -776,82 +839,97 @@ class _PendingListRowState extends ConsumerState<_PendingListRow>
     final onTap = _tapHandler(scanError: scanError);
     final tappable = onTap != null;
 
-    return MouseRegion(
-      cursor: tappable ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          decoration: BoxDecoration(
-            color: _hovered && tappable
-                ? SpeakrColors.bgAlt
-                : Colors.transparent,
-            border: const Border(top: BorderSide(color: SpeakrColors.line)),
-          ),
-          padding: const EdgeInsets.fromLTRB(40, 14, 40, 14),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              const SizedBox(width: 32),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: SpeakrText.serif(
-                    size: 17,
-                    height: 1.2,
-                    color: SpeakrColors.ink2,
-                    style: FontStyle.italic,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              SizedBox(
-                width: 160,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: _PendingStatusBadge(
-                    uploading: _uploading,
-                    hasError: scanError != null,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              const SizedBox(width: 220),
-              const SizedBox(width: 16),
-              SizedBox(
-                width: 90,
-                child: Align(
-                  alignment: Alignment.centerRight,
+    return _withActions(
+      scanError: scanError,
+      builder: (toggle) => MouseRegion(
+        cursor: tappable ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: onTap,
+          onSecondaryTap: toggle,
+          child: Container(
+            decoration: BoxDecoration(
+              color: _hovered && tappable
+                  ? SpeakrColors.bgAlt
+                  : Colors.transparent,
+              border: const Border(top: BorderSide(color: SpeakrColors.line)),
+            ),
+            padding: const EdgeInsets.fromLTRB(40, 14, 40, 14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                const SizedBox(width: 32),
+                const SizedBox(width: 16),
+                Expanded(
                   child: Text(
-                    formatBytes(widget.pending.size),
-                    style: SpeakrText.mono(
-                      size: 11,
-                      color: SpeakrColors.muted,
-                      letterSpacing: 0,
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: SpeakrText.serif(
+                      size: 17,
+                      height: 1.2,
+                      color: SpeakrColors.ink2,
+                      style: FontStyle.italic,
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 16),
-              SizedBox(
-                width: 90,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: Text(
-                    _shortDate(widget.pending.dateTime),
-                    style: SpeakrText.mono(
-                      size: 11,
-                      color: SpeakrColors.muted,
-                      letterSpacing: 0,
+                const SizedBox(width: 16),
+                SizedBox(
+                  width: 160,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: _PendingStatusBadge(
+                      uploading: _uploading,
+                      hasError: scanError != null,
                     ),
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 16),
+                SizedBox(
+                  width: 220,
+                  child: toggle == null
+                      ? null
+                      : Align(
+                          alignment: Alignment.centerRight,
+                          child: _PendingMoreButton(
+                            visible: _hovered,
+                            onTap: toggle,
+                          ),
+                        ),
+                ),
+                const SizedBox(width: 16),
+                SizedBox(
+                  width: 90,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      formatBytes(widget.pending.size),
+                      style: SpeakrText.mono(
+                        size: 11,
+                        color: SpeakrColors.muted,
+                        letterSpacing: 0,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                SizedBox(
+                  width: 90,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      _shortDate(widget.pending.dateTime),
+                      style: SpeakrText.mono(
+                        size: 11,
+                        color: SpeakrColors.muted,
+                        letterSpacing: 0,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1229,75 +1307,83 @@ class _PendingGridCardState extends ConsumerState<_PendingGridCard>
         ? 'ERROR'
         : 'NOT UPLOADED';
 
-    return MouseRegion(
-      cursor: tappable ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-          constraints: const BoxConstraints.tightFor(height: 180),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border.all(
-              color: _hovered && tappable
-                  ? SpeakrColors.ink
-                  : hasError
-                  ? SpeakrColors.danger
-                  : SpeakrColors.line,
+    return _withActions(
+      scanError: scanError,
+      builder: (toggle) => MouseRegion(
+        cursor: tappable ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: onTap,
+          onSecondaryTap: toggle,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+            constraints: const BoxConstraints.tightFor(height: 180),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              border: Border.all(
+                color: _hovered && tappable
+                    ? SpeakrColors.ink
+                    : hasError
+                    ? SpeakrColors.danger
+                    : SpeakrColors.line,
+              ),
+              borderRadius: BorderRadius.circular(6),
             ),
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  if (_uploading)
-                    const Padding(
-                      padding: EdgeInsets.only(right: 6),
-                      child: SizedBox(
-                        width: 10,
-                        height: 10,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 1.5,
-                          color: SpeakrColors.ink,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    if (_uploading)
+                      const Padding(
+                        padding: EdgeInsets.only(right: 6),
+                        child: SizedBox(
+                          width: 10,
+                          height: 10,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.5,
+                            color: SpeakrColors.ink,
+                          ),
                         ),
                       ),
+                    Text(
+                      eyebrow,
+                      style: SpeakrText.mono(
+                        size: 9,
+                        color: eyebrowColor,
+                        letterSpacing: 1.3,
+                      ),
                     ),
-                  Text(
-                    eyebrow,
-                    style: SpeakrText.mono(
-                      size: 9,
-                      color: eyebrowColor,
-                      letterSpacing: 1.3,
-                    ),
+                    if (toggle != null) ...[
+                      const Spacer(),
+                      _PendingMoreButton(visible: _hovered, onTap: toggle),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: SpeakrText.serif(
+                    size: 17,
+                    height: 1.25,
+                    color: SpeakrColors.ink2,
+                    style: FontStyle.italic,
                   ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: SpeakrText.serif(
-                  size: 17,
-                  height: 1.25,
-                  color: SpeakrColors.ink2,
-                  style: FontStyle.italic,
                 ),
-              ),
-              const Spacer(),
-              Text(
-                formatBytes(widget.pending.size),
-                style: SpeakrText.mono(
-                  size: 11,
-                  color: SpeakrColors.muted,
-                  letterSpacing: 0,
+                const Spacer(),
+                Text(
+                  formatBytes(widget.pending.size),
+                  style: SpeakrText.mono(
+                    size: 11,
+                    color: SpeakrColors.muted,
+                    letterSpacing: 0,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

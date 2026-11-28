@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:speakr_saf/speakr_saf.dart';
 
+import '../../services/export/audio_exporter.dart';
 import 'auto_upload_settings.dart';
 
 /// Audio extensions the watcher picks up. Lowercase, with leading dot.
@@ -60,6 +61,9 @@ abstract class AutoUploadFile {
   @protected
   Future<void> copyTo(File target);
 
+  /// What "Save as…" hands to the platform exporter.
+  ExportSource get exportSource;
+
   /// Deletes the source. Throws on failure; returns normally if the file
   /// is already gone.
   Future<void> delete();
@@ -92,6 +96,9 @@ class LocalAutoUploadFile extends AutoUploadFile {
 
   @override
   Future<void> copyTo(File target) => file.copy(target.path);
+
+  @override
+  ExportSource get exportSource => FileExportSource(file);
 
   @override
   Future<void> delete() async {
@@ -146,6 +153,9 @@ class SafAutoUploadFile extends AutoUploadFile {
   @override
   Future<void> copyTo(File target) =>
       SpeakrSaf.copyToFile(document.uri, target.path);
+
+  @override
+  ExportSource get exportSource => DocumentExportSource(document.uri);
 
   @override
   Future<void> delete() async {

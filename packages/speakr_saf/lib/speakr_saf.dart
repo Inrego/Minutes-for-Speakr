@@ -2,7 +2,8 @@
 ///
 /// Every call is Android-only; on other platforms the app never reaches
 /// this API (the auto-upload storage layer is platform-split in
-/// `lib/features/auto_upload/auto_upload_files.dart`).
+/// `lib/features/auto_upload/auto_upload_files.dart`, and the share sheet
+/// is reached through `lib/services/export/audio_exporter.dart`).
 library;
 
 import 'package:flutter/services.dart';
@@ -142,6 +143,44 @@ class SpeakrSaf {
       return ok ?? false;
     } on PlatformException catch (e) {
       if (e.code == 'not_found') return true;
+      throw _translate(e);
+    }
+  }
+
+  /// Empties the app's share staging area and returns a fresh directory to
+  /// put one file in before calling [shareFile]. Files staged there stay
+  /// readable by the share target until the next call.
+  static Future<String> prepareShareDir() async {
+    final path = await _channel.invokeMethod<String>('prepareShareDir');
+    if (path == null) {
+      throw PlatformException(code: 'io_error', message: 'No share directory');
+    }
+    return path;
+  }
+
+  /// Opens the system share sheet for the local file at [path]. A file
+  /// outside the [prepareShareDir] area is copied in first. Completes once
+  /// the sheet is shown; there is no result for what the user picked.
+  static Future<void> shareFile(String path, {String? chooserTitle}) =>
+      _channel.invokeMethod<void>('shareFile', {
+        'path': path,
+        'chooserTitle': chooserTitle,
+      });
+
+  /// Opens the share sheet for a document under a granted tree, passing our
+  /// read access on to the app the user picks.
+  static Future<void> shareDocument(
+    String documentUri, {
+    required String name,
+    String? chooserTitle,
+  }) async {
+    try {
+      await _channel.invokeMethod<void>('shareDocument', {
+        'documentUri': documentUri,
+        'name': name,
+        'chooserTitle': chooserTitle,
+      });
+    } on PlatformException catch (e) {
       throw _translate(e);
     }
   }

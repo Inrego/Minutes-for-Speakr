@@ -31,6 +31,7 @@ enum SpeakrIcon {
   filter,
   speaker,
   expand,
+  download,
 }
 
 class SpeakrIconView extends StatelessWidget {
@@ -353,6 +354,21 @@ class _IconPainter extends CustomPainter {
         // Inner ribs
         canvas.drawLine(const Offset(8.5, 8.5), const Offset(8.5, 14), stroke);
         canvas.drawLine(const Offset(11.5, 8.5), const Offset(11.5, 14), stroke);
+        break;
+      case SpeakrIcon.download:
+        // Arrow down into an open tray ("Save as…").
+        canvas.drawLine(const Offset(10, 3.5), const Offset(10, 12), stroke);
+        final head = Path()
+          ..moveTo(6.5, 8.5)
+          ..lineTo(10, 12)
+          ..lineTo(13.5, 8.5);
+        canvas.drawPath(head, stroke);
+        final tray = Path()
+          ..moveTo(4, 13)
+          ..lineTo(4, 16.5)
+          ..lineTo(16, 16.5)
+          ..lineTo(16, 13);
+        canvas.drawPath(tray, stroke);
         break;
     }
   }

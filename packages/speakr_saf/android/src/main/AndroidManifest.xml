@@ -1,2 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Serves <cache>/speakr_share/ read-only to share-sheet targets.
+             Not exported: access only through the URI grant on the share
+             intent. Authority must match SpeakrShareProvider.authority(). -->
+        <provider
+            android:name="com.inrego.speakr_saf.SpeakrShareProvider"
+            android:authorities="${applicationId}.speakr_saf.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
 </manifest>
