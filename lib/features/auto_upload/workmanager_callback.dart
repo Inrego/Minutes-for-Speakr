@@ -1,5 +1,6 @@
 import 'package:workmanager/workmanager.dart';
 
+import '../../services/user_ca_trust.dart';
 import 'auto_upload_worker.dart';
 
 /// Top-level entry point invoked by the workmanager plugin in a fresh
@@ -8,6 +9,9 @@ import 'auto_upload_worker.dart';
 @pragma('vm:entry-point')
 void autoUploadCallbackDispatcher() {
   Workmanager().executeTask((task, inputData) async {
+    // Fresh isolate: its SecurityContext.defaultContext has only the
+    // system roots until we add the user-installed CAs again.
+    await trustUserInstalledCas();
     return await runAutoUploadScan(trigger: task);
   });
 }

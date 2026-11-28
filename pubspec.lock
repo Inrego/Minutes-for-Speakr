@@ -1125,6 +1125,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  speakr_user_ca:
+    dependency: "direct main"
+    description:
+      path: "packages/speakr_user_ca"
+      relative: true
+    source: path
+    version: "0.1.0"
   stack_trace:
     dependency: transitive
     description:

@@ -1,0 +1,27 @@
+name: speakr_user_ca
+description: >-
+  In-repo Android bridge that exposes the CA certificates the user installed
+  in Android's user credential store, so dart:io TLS can trust them. Not
+  published; depended on by the app via a path dependency.
+version: 0.1.0
+publish_to: "none"
+
+environment:
+  sdk: ^3.11.0
+  flutter: ">=3.3.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+# A plugin package (rather than a MethodChannel wired from MainActivity) for
+# the same reason as speakr_saf: the workmanager plugin runs auto-upload in a
+# separate background FlutterEngine, and only plugins listed in
+# GeneratedPluginRegistrant are registered there. The auto-upload isolate
+# needs the user CAs too.
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.inrego.speakr_user_ca
+        pluginClass: SpeakrUserCaPlugin

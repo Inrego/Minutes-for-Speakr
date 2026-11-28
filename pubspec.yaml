@@ -60,6 +60,11 @@ dependencies:
   # registered in the WorkManager background engine. No external deps.
   speakr_saf:
     path: packages/speakr_saf
+  # In-repo bridge to Android's user-installed CA certificates, so dart:io
+  # TLS trusts a private-CA Speakr server (issue #15). Same plugin-package
+  # shape as speakr_saf, for the WorkManager engine. No external deps.
+  speakr_user_ca:
+    path: packages/speakr_user_ca
   # Multi-window (Windows-only feature: always-on-top mini recorder).
   # Pinned at 0.2.x: 0.3.0 is a "rewritten" release that swaps the
   # by-window-id IPC for a named-channel API (WindowMethodChannel,
