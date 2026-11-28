@@ -3,6 +3,7 @@ package com.inrego.speakr_app.audio
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -112,6 +113,19 @@ class AudioCaptureService : Service() {
             } else {
                 @Suppress("DEPRECATION")
                 Notification.Builder(ctx)
+            }
+            // Recording survives the Activity (issue #16), so the
+            // notification is how the user gets back to a running session
+            // after closing the app: tapping it relaunches the app, which
+            // reattaches to the recorder.
+            ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let {
+                builder.setContentIntent(
+                    PendingIntent.getActivity(
+                        ctx, 0, it,
+                        PendingIntent.FLAG_IMMUTABLE or
+                            PendingIntent.FLAG_UPDATE_CURRENT
+                    )
+                )
             }
             return builder
                 .setContentTitle("Minutes recording")

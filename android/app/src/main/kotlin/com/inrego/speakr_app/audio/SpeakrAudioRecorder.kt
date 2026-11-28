@@ -16,15 +16,14 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import io.flutter.plugin.common.MethodChannel
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -44,10 +43,16 @@ import java.util.concurrent.atomic.AtomicBoolean
  * buffer with zeros before mixing — the encoder timeline stays
  * continuous, so the output file always has valid silent frames in the
  * gap between two enables. Mirrors the Windows pipeline.
+ *
+ * One instance per process ([get]), not per Activity: a recording must
+ * outlive the Activity and its Flutter engine (issue #16). The
+ * [AudioCaptureService] keeps the process alive while a session runs; a
+ * new Activity reattaches its engine's channel to the same instance, so
+ * `isRecording` / `getLevel` / `stop` keep working. Only an explicit
+ * [stop] ends a session — nothing here is torn down with the Activity.
  */
-class SpeakrAudioRecorder(
+class SpeakrAudioRecorder private constructor(
     private val context: Context,
-    private val consent: ProjectionConsentBridge?,
 ) {
     companion object {
         private const val TAG = "SpeakrAudioRecorder"
@@ -55,8 +60,29 @@ class SpeakrAudioRecorder(
         private const val CHANNELS = 2
         private const val BIT_RATE = 128_000
         private const val FRAMES_PER_CHUNK = 960  // 20 ms @ 48 kHz
+
+        @Volatile private var instance: SpeakrAudioRecorder? = null
+
+        /** The process-wide recorder, bound to the application context. */
+        fun get(context: Context): SpeakrAudioRecorder =
+            instance ?: synchronized(this) {
+                instance ?: SpeakrAudioRecorder(context.applicationContext)
+                    .also { instance = it }
+            }
     }
 
+    // The consent dialog needs an Activity, which comes and goes while
+    // the recorder lives on. The current Activity attaches its bridge;
+    // with none attached, system-audio consent is simply unavailable.
+    @Volatile private var consent: ProjectionConsentBridge? = null
+
+    fun attachConsent(bridge: ProjectionConsentBridge) { consent = bridge }
+
+    fun detachConsent(bridge: ProjectionConsentBridge) {
+        if (consent === bridge) consent = null
+    }
+
+    // Never cancelled: the recorder lives as long as the process.
     private val scope = CoroutineScope(Dispatchers.Default)
     private var sessionJob: Job? = null
     private val mutex = Mutex()
@@ -102,6 +128,38 @@ class SpeakrAudioRecorder(
     }
 
     fun isRecording(): Boolean = running.get() && !stopRequested.get()
+
+    // Session clock, so a Flutter engine that attaches mid-session can
+    // show the right elapsed time. Counts unpaused time only, like the
+    // Dart ticker. Guarded by `clockLock`.
+    private val clockLock = Any()
+    private var startedAtEpochMs = 0L
+    private var activeMs = 0L
+    private var activeSinceMs = 0L  // elapsedRealtime; 0 while paused
+
+    private fun elapsedActiveMs(): Long = synchronized(clockLock) {
+        activeMs + if (activeSinceMs > 0) {
+            SystemClock.elapsedRealtime() - activeSinceMs
+        } else 0L
+    }
+
+    /**
+     * The running session, for a Flutter engine that attaches while one
+     * is in progress (e.g. after the Activity was destroyed and
+     * recreated). Null when idle.
+     */
+    fun activeSession(): Map<String, Any>? {
+        if (!isRecording()) return null
+        val path = outputPath ?: return null
+        return mapOf(
+            "path" to path,
+            "startedAtMs" to startedAtEpochMs,
+            "elapsedMs" to elapsedActiveMs(),
+            "paused" to paused.get(),
+            "micEnabled" to micEnabled.get(),
+            "systemEnabled" to systemEnabled.get(),
+        )
+    }
 
     /**
      * Launch the OS consent flow and cache the result for the next
@@ -154,6 +212,11 @@ class SpeakrAudioRecorder(
                 // startForeground call with SecurityException.
                 val useProjection = sysOn && pendingProjectionResult != null
                 AudioCaptureService.start(context, useProjection)
+                synchronized(clockLock) {
+                    startedAtEpochMs = System.currentTimeMillis()
+                    activeMs = 0L
+                    activeSinceMs = SystemClock.elapsedRealtime()
+                }
                 running.set(true)
                 sessionJob = scope.launch { runSession() }
                 onDone(null)
@@ -232,8 +295,22 @@ class SpeakrAudioRecorder(
             null
         }
     }
-    fun pause() { paused.set(true) }
-    fun resume() { paused.set(false) }
+    fun pause() {
+        synchronized(clockLock) {
+            if (activeSinceMs > 0) {
+                activeMs += SystemClock.elapsedRealtime() - activeSinceMs
+                activeSinceMs = 0L
+            }
+            paused.set(true)
+        }
+    }
+
+    fun resume() {
+        synchronized(clockLock) {
+            if (activeSinceMs == 0L) activeSinceMs = SystemClock.elapsedRealtime()
+            paused.set(false)
+        }
+    }
 
     fun stop(onDone: (String?) -> Unit) {
         scope.launch {
@@ -249,13 +326,6 @@ class SpeakrAudioRecorder(
         running.set(false)
         AudioCaptureService.stop(context)
         return if (lastError != null) null else outputPath
-    }
-
-    fun dispose() {
-        runBlocking {
-            if (running.get()) runBlockingStop()
-        }
-        scope.cancel()
     }
 
     // ----- Session worker -----

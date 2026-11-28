@@ -27,6 +27,27 @@ import 'session_file.dart';
 /// hold a [BuildContext]).
 enum RecordingNav { toLibrary, pop }
 
+/// [state] showing [session], a recording the native recorder was
+/// already running when this controller attached to it.
+@visibleForTesting
+RecordingState adoptedRecordingState(
+  RecordingState state,
+  ActiveRecorderSession session,
+) =>
+    state.copyWith(
+      started: true,
+      uploading: false,
+      paused: session.paused,
+      elapsedSeconds: session.elapsed.inSeconds,
+      micEnabled: session.micEnabled,
+      // Android, the only platform that reports a running session, has
+      // no per-process capture.
+      systemMode: session.systemEnabled
+          ? SystemAudioMode.allSystem
+          : SystemAudioMode.off,
+      audioLevel: 0.0,
+    );
+
 class RecordingController extends StateNotifier<RecordingState> {
   RecordingController(this._ref) : super(const RecordingState()) {
     _registerMainIpcHandler();
@@ -97,9 +118,34 @@ class RecordingController extends StateNotifier<RecordingState> {
       if (!identical(old, r)) {
         await old.dispose();
       }
+      await _adoptRunningSession();
     } catch (e) {
       debugPrint('Recorder probe failed: $e');
     }
+  }
+
+  /// Pick up a recording the native recorder is still running from a
+  /// previous Flutter engine. On Android the recorder outlives the
+  /// Activity (issue #16); when the Activity is recreated, this fresh
+  /// isolate would otherwise show no session while the file keeps
+  /// growing, and nothing would ever stop it or upload it. Adopting it
+  /// makes Save / Discard work on the file it is writing.
+  Future<void> _adoptRunningSession() async {
+    if (state.started || _starting) return;
+    final session = await _recorder.activeSession();
+    if (session == null || !mounted || state.started || _starting) return;
+    debugPrint('Adopting running native recording: ${session.path}');
+    _sessionFile.begin(session.path);
+    _recordingStartedAt =
+        session.startedAt ?? DateTime.now().subtract(session.elapsed);
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!state.paused) {
+        state = state.copyWith(elapsedSeconds: state.elapsedSeconds + 1);
+      }
+    });
+    _subscribeAudioLevel();
+    state = adoptedRecordingState(state, session);
   }
 
   void _registerMainIpcHandler() {
