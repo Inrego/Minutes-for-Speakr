@@ -126,6 +126,19 @@ class NativeLiveAudioRecorder implements LiveAudioRecorder {
   }
 
   @override
+  Future<ActiveRecorderSession?> activeSession() async {
+    try {
+      final r = await _channel
+          .invokeMapMethod<Object?, Object?>('activeSession');
+      return ActiveRecorderSession.fromChannel(r);
+    } catch (_) {
+      // Windows doesn't implement it (MissingPluginException): its
+      // recorder doesn't outlive the engine.
+      return null;
+    }
+  }
+
+  @override
   Future<bool> hasMicPermission() async {
     final status = await Permission.microphone.status;
     return status.isGranted;
@@ -278,6 +291,9 @@ class NativeLiveAudioRecorder implements LiveAudioRecorder {
     }
   }
 
+  /// On Android this is a no-op natively: the recorder is shared by the
+  /// whole process and only [stop] ends a session (issue #16). On
+  /// Windows it still stops a running recording.
   @override
   Future<void> dispose() async {
     try {

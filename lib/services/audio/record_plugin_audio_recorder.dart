@@ -49,6 +49,9 @@ class RecordPluginAudioRecorder implements LiveAudioRecorder {
   Future<bool> isRecording() => _recorder.isRecording();
 
   @override
+  Future<ActiveRecorderSession?> activeSession() async => null;
+
+  @override
   Future<bool> hasMicPermission() => _recorder.hasPermission();
 
   @override

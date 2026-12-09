@@ -45,6 +45,14 @@ abstract class LiveAudioRecorder {
   /// True if the recorder is currently writing to a file.
   Future<bool> isRecording();
 
+  /// The session the native recorder is running without this Dart
+  /// isolate having started it, or null. On Android the recorder outlives
+  /// the Activity and its Flutter engine (issue #16), so a fresh engine
+  /// can find a recording already in progress and must adopt it rather
+  /// than lose track of its file. Null on platforms whose recorder dies
+  /// with the engine.
+  Future<ActiveRecorderSession?> activeSession();
+
   /// Check (without prompting) whether mic permission is granted.
   Future<bool> hasMicPermission();
 
@@ -123,6 +131,50 @@ abstract class LiveAudioRecorder {
 
   /// Release any held resources. Idempotent.
   Future<void> dispose();
+}
+
+/// A recording the native recorder is already running; see
+/// [LiveAudioRecorder.activeSession].
+class ActiveRecorderSession {
+  const ActiveRecorderSession({
+    required this.path,
+    required this.startedAt,
+    required this.elapsed,
+    required this.paused,
+    required this.micEnabled,
+    required this.systemEnabled,
+  });
+
+  /// Parses the `activeSession` channel reply; null when no session is
+  /// running or the reply is unusable.
+  static ActiveRecorderSession? fromChannel(Map<Object?, Object?>? m) {
+    final path = m?['path'];
+    if (m == null || path is! String || path.isEmpty) return null;
+    final startedAtMs = (m['startedAtMs'] as num?)?.toInt() ?? 0;
+    final elapsedMs = (m['elapsedMs'] as num?)?.toInt() ?? 0;
+    return ActiveRecorderSession(
+      path: path,
+      startedAt: startedAtMs > 0
+          ? DateTime.fromMillisecondsSinceEpoch(startedAtMs)
+          : null,
+      elapsed: Duration(milliseconds: elapsedMs < 0 ? 0 : elapsedMs),
+      paused: m['paused'] as bool? ?? false,
+      micEnabled: m['micEnabled'] as bool? ?? true,
+      systemEnabled: m['systemEnabled'] as bool? ?? false,
+    );
+  }
+
+  /// The file the recorder is writing to.
+  final String path;
+
+  /// Wall-clock start of the session, when the recorder reports it.
+  final DateTime? startedAt;
+
+  /// Recorded (unpaused) time so far.
+  final Duration elapsed;
+  final bool paused;
+  final bool micEnabled;
+  final bool systemEnabled;
 }
 
 /// A window that can be recorded as video.

@@ -10,19 +10,23 @@ import kotlinx.coroutines.launch
 
 class MainActivity : FlutterFragmentActivity() {
     private var consentBridge: ProjectionConsentBridge? = null
-    private var recorder: SpeakrAudioRecorder? = null
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         // The Activity Result API must be registered before `onStart`, so
         // build the consent bridge here while we're still in `onCreate`.
-        consentBridge = ProjectionConsentBridge(this)
+        val bridge = ProjectionConsentBridge(this)
+        consentBridge = bridge
+        SpeakrAudioRecorder.get(this).attachConsent(bridge)
         super.onCreate(savedInstanceState)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        val rec = SpeakrAudioRecorder(applicationContext, consentBridge)
-        recorder = rec
+        // The recorder is process-wide and outlives this Activity and its
+        // engine (issue #16). A new engine attaching here picks up a
+        // session that is still running; Dart asks `activeSession` to
+        // adopt it.
+        val rec = SpeakrAudioRecorder.get(this)
         val channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "speakr.audio/recorder"
@@ -31,6 +35,7 @@ class MainActivity : FlutterFragmentActivity() {
             when (call.method) {
                 "supportsSystemAudio" -> result.success(rec.supportsSystemAudio())
                 "isRecording" -> result.success(rec.isRecording())
+                "activeSession" -> result.success(rec.activeSession())
                 "getLevel" -> result.success(rec.getLevel())
                 "requestSystemPermission" -> {
                     lifecycleScope.launch {
@@ -79,8 +84,9 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }
                 "dispose" -> {
-                    rec.dispose()
-                    recorder = null
+                    // Dart disposes its wrapper with its engine, but the
+                    // native recorder is shared and may be mid-session:
+                    // only an explicit stop ends a recording.
                     result.success(null)
                 }
                 else -> result.notImplemented()
@@ -89,8 +95,13 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
-        try { recorder?.dispose() } catch (_: Throwable) {}
-        recorder = null
+        // Leave any running recording alone; just stop offering this
+        // Activity for the consent dialog.
+        consentBridge?.let {
+            SpeakrAudioRecorder.get(this).detachConsent(it)
+            it.cancel()
+        }
+        consentBridge = null
         super.onDestroy()
     }
 }

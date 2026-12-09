@@ -49,6 +49,17 @@ class ProjectionConsentBridge(private val activity: ComponentActivity) {
         }
         return def.await()
     }
+
+    /**
+     * Resolve a pending [request] as denied. Called when the Activity is
+     * destroyed: its launcher can no longer deliver a result, and the
+     * recorder's start waits on this request while holding its lock.
+     */
+    fun cancel() {
+        val def = pending
+        pending = null
+        def?.complete(null)
+    }
 }
 
 data class ProjectionResult(val resultCode: Int, val data: Intent)

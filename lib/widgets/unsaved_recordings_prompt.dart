@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../features/live/live_controller.dart';
 import '../features/settings/unsaved_recordings_screen.dart';
 import '../routing/router.dart';
 import '../services/credentials_store.dart';
@@ -46,6 +47,17 @@ class _UnsavedRecordingsPromptState
   }
 
   Future<void> _check() async {
+    if (!mounted) return;
+    // On Android a recording can outlive the Activity (issue #16). Wait
+    // until this engine has adopted it, so its file isn't offered here.
+    try {
+      await ref
+          .read(recordingControllerProvider.notifier)
+          .recorderReady
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // Probe hung: scan anyway; the in-use guards still apply.
+    }
     if (!mounted) return;
     final List<OrphanRecording> found;
     try {
