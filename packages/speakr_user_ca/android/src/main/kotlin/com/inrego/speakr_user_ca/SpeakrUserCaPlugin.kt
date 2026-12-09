@@ -1,5 +1,6 @@
 package com.inrego.speakr_user_ca
 
+import android.util.Log
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -20,6 +21,7 @@ class SpeakrUserCaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     companion object {
         const val CHANNEL = "com.inrego.speakr_user_ca"
         private const val USER_ALIAS_PREFIX = "user:"
+        private const val TAG = "SpeakrUserCa"
     }
 
     private var channel: MethodChannel? = null
@@ -46,11 +48,22 @@ class SpeakrUserCaPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         }
     }
 
-    /** DER encodings of every user-installed CA certificate. */
+    /**
+     * DER encodings of every user-installed CA certificate. An entry that
+     * cannot be read or encoded is skipped, so one bad certificate in the
+     * user store does not hide the others.
+     */
     private fun userCertificates(): List<ByteArray> {
         val store = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
         return store.aliases().toList()
             .filter { it.startsWith(USER_ALIAS_PREFIX) }
-            .mapNotNull { store.getCertificate(it)?.encoded }
+            .mapNotNull { alias ->
+                try {
+                    store.getCertificate(alias)?.encoded
+                } catch (e: Exception) {
+                    Log.w(TAG, "Skipping unreadable user CA $alias", e)
+                    null
+                }
+            }
     }
 }
