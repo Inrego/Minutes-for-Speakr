@@ -139,6 +139,17 @@ class NativeLiveAudioRecorder implements LiveAudioRecorder {
   }
 
   @override
+  Future<String?> sessionError() async {
+    try {
+      final r = await _channel.invokeMethod<String>('getError');
+      return (r == null || r.isEmpty) ? null : r;
+    } catch (_) {
+      // Older native side without `getError`: rely on isRecording alone.
+      return null;
+    }
+  }
+
+  @override
   Future<bool> hasMicPermission() async {
     final status = await Permission.microphone.status;
     return status.isGranted;

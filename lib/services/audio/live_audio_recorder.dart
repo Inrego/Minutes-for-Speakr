@@ -42,7 +42,8 @@ abstract class LiveAudioRecorder {
   /// gate.
   bool get supportsLiveMicToggle;
 
-  /// True if the recorder is currently writing to a file.
+  /// True if the recorder is currently writing to a file. A paused
+  /// session still counts as recording.
   Future<bool> isRecording();
 
   /// The session the native recorder is running without this Dart
@@ -52,6 +53,12 @@ abstract class LiveAudioRecorder {
   /// than lose track of its file. Null on platforms whose recorder dies
   /// with the engine.
   Future<ActiveRecorderSession?> activeSession();
+
+  /// Why the running session stopped capturing (worker exited, the mic
+  /// stopped delivering audio), or null while it is healthy or when the
+  /// platform can't tell. Polled during a live session so the user hears
+  /// about a dead recorder before Save (issue #16).
+  Future<String?> sessionError();
 
   /// Check (without prompting) whether mic permission is granted.
   Future<bool> hasMicPermission();

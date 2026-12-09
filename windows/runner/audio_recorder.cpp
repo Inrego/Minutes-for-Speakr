@@ -818,6 +818,20 @@ void SpeakrAudioRecorder::HandleMethodCall(
     result->Success(EncodableValue(running_.load() && !stop_requested_.load()));
     return;
   }
+  if (name == "getError") {
+    // Why a running session stopped capturing (the worker records the
+    // error and exits while running_ stays true until Stop), so Dart can
+    // warn during the session rather than at Save (issue #16).
+    if (running_.load() && !stop_requested_.load()) {
+      std::lock_guard<std::mutex> lock(error_mu_);
+      if (!last_error_.empty()) {
+        result->Success(EncodableValue(last_error_));
+        return;
+      }
+    }
+    result->Success();
+    return;
+  }
   if (name == "getLevel") {
     // Read whatever the worker last stored. While not running, this is
     // 0 (set in Stop / DisposeRecorder / on worker exit), which is what

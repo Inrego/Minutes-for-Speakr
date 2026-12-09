@@ -158,6 +158,28 @@ void main() {
       expect(c.read(liveSessionPathProvider), '/files/recordings/speakr_5.m4a');
     });
 
+    testWidgets('an adopted session is health-checked', (tester) async {
+      String? fault;
+      mockChannel((call) => switch (call.method) {
+            'activeSession' => {'path': '/files/recordings/speakr_7.m4a'},
+            'isRecording' => true,
+            'getError' => fault,
+            'getLevel' => 0.0,
+            _ => false,
+          });
+      final c = makeContainer();
+      await c.read(recordingControllerProvider.notifier).recorderReady;
+      expect(c.read(recordingControllerProvider).started, isTrue);
+      await tester.pump(const Duration(seconds: 4));
+      expect(c.read(recordingControllerProvider).recorderFailed, isFalse);
+      fault = 'The microphone stopped delivering audio (error -6).';
+      await tester.pump(const Duration(seconds: 4));
+      final s = c.read(recordingControllerProvider);
+      expect(s.recorderFailed, isTrue);
+      expect(s.error, contains('microphone stopped'));
+      c.dispose();
+    });
+
     test('start adopts a running session instead of starting another',
         () async {
       var session = false;

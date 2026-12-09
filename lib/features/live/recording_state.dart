@@ -49,6 +49,9 @@ sealed class RecordingState with _$RecordingState {
     // Seconds until an idle auto-recording stops; non-null while the
     // mini pill shows the "meeting ended" countdown.
     int? autoStopSecondsLeft,
+    // The recorder stopped capturing mid-session (issue #16). The
+    // session stays on screen so Save can upload what was recorded.
+    @Default(false) bool recorderFailed,
   }) = _RecordingState;
 
   factory RecordingState.fromJson(Map<String, dynamic> json) =>
