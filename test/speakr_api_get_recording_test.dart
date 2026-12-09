@@ -12,10 +12,11 @@ import 'package:speakr_app/api/speakr_api.dart';
 typedef _Reply = ({int status, String body, String contentType});
 
 class _FakeAdapter implements HttpClientAdapter {
-  _FakeAdapter({required this.root, required this.v1});
+  _FakeAdapter({required this.root, required this.v1, this.transcript});
 
   final _Reply root;
   final _Reply v1;
+  final _Reply? transcript;
   final List<String> calls = [];
 
   @override
@@ -25,8 +26,14 @@ class _FakeAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     final isRoot = options.extra['useRootApi'] == true;
-    calls.add(isRoot ? 'root' : 'v1');
-    final r = isRoot ? root : v1;
+    final isTranscript = options.path.endsWith('/transcript');
+    calls.add(isRoot ? 'root' : (isTranscript ? 'v1-transcript' : 'v1'));
+    final r = isRoot
+        ? root
+        : isTranscript
+        ? (transcript ??
+              (status: 404, body: 'Not Found', contentType: 'text/html'))
+        : v1;
     return ResponseBody.fromString(
       r.body,
       r.status,
@@ -49,8 +56,12 @@ const _Reply _html = (
   contentType: 'text/html; charset=utf-8',
 );
 
-(SpeakrApi, _FakeAdapter) _api({required _Reply root, required _Reply v1}) {
-  final adapter = _FakeAdapter(root: root, v1: v1);
+(SpeakrApi, _FakeAdapter) _api({
+  required _Reply root,
+  required _Reply v1,
+  _Reply? transcript,
+}) {
+  final adapter = _FakeAdapter(root: root, v1: v1, transcript: transcript);
   final dio = Dio(BaseOptions(baseUrl: 'https://speakr.example/api/v1'))
     ..httpClientAdapter = adapter;
   return (SpeakrApi(dio), adapter);
@@ -94,6 +105,72 @@ void main() {
     expect(adapter.calls, ['root', 'v1']);
   });
 
+  test(
+    'fallback uses v1 transcript segments when the server has them',
+    () async {
+      final segments = [
+        {
+          'speaker': 'Ann',
+          'sentence': 'Hi.',
+          'start_time': 0.0,
+          'end_time': 1.0,
+        },
+        {
+          'speaker': 'Bob',
+          'sentence': 'Yo.',
+          'start_time': 1.0,
+          'end_time': 2.0,
+        },
+      ];
+      final (api, adapter) = _api(
+        root: _html,
+        v1: _json({'id': 7, 'transcription': 'Ann: Hi.\nBob: Yo.'}),
+        transcript: _json({
+          'format': 'json',
+          'kind': 'segments',
+          'segments': segments,
+        }),
+      );
+
+      final r = await api.getRecording(7);
+
+      expect(jsonDecode(r.transcription!), segments);
+      expect(adapter.calls, ['root', 'v1', 'v1-transcript']);
+    },
+  );
+
+  test('fallback keeps the formatted text for a plain transcript', () async {
+    final (api, _) = _api(
+      root: _html,
+      v1: _json({'id': 7, 'transcription': 'Just text.'}),
+      transcript: _json({
+        'format': 'json',
+        'kind': 'plain',
+        'segments': <Object>[],
+        'raw': 'Just text.',
+      }),
+    );
+
+    final r = await api.getRecording(7);
+
+    expect(r.transcription, 'Just text.');
+  });
+
+  test(
+    'fallback keeps the formatted text when the transcript endpoint fails',
+    () async {
+      final (api, adapter) = _api(
+        root: _html,
+        v1: _json({'id': 7, 'transcription': 'Ann: Hi.'}),
+      );
+
+      final r = await api.getRecording(7);
+
+      expect(r.transcription, 'Ann: Hi.');
+      expect(adapter.calls, ['root', 'v1', 'v1-transcript']);
+    },
+  );
+
   test('reports the v1 error when both endpoints fail', () async {
     final (api, _) = _api(
       root: _html,
@@ -110,8 +187,7 @@ void main() {
     );
   });
 
-  test('a non-JSON body is reported as such, not as a network error',
-      () async {
+  test('a non-JSON body is reported as such, not as a network error', () async {
     final (api, _) = _api(root: _html, v1: _html);
 
     await expectLater(
