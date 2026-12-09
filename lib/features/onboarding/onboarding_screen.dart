@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../api/connection_errors.dart';
 import '../../services/credentials_store.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
@@ -64,15 +65,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       if (!mounted) return;
       context.go('/library');
     } on DioException catch (e) {
-      String msg;
-      final code = e.response?.statusCode;
-      if (code == 401 || code == 403) {
-        msg = 'Token rejected by the server (HTTP $code).';
-      } else if (code != null) {
-        msg = 'Server replied with HTTP $code.';
-      } else {
-        msg = 'Could not reach $normalizedUrl. Check the URL and network.';
-      }
+      final msg = describeConnectionFailure(e, normalizedUrl);
       if (!mounted) return;
       setState(() => _error = msg);
     } catch (e) {
