@@ -121,8 +121,17 @@ class RecordingController extends StateNotifier<RecordingState> {
       await _adoptRunningSession();
     } catch (e) {
       debugPrint('Recorder probe failed: $e');
+    } finally {
+      if (!_recorderReady.isCompleted) _recorderReady.complete();
     }
   }
+
+  final _recorderReady = Completer<void>();
+
+  /// Completes once the native recorder has been probed and any session
+  /// it was already running has been adopted. Recovery waits for this so
+  /// it never offers the file of a recording that outlived the Activity.
+  Future<void> get recorderReady => _recorderReady.future;
 
   /// Pick up a recording the native recorder is still running from a
   /// previous Flutter engine. On Android the recorder outlives the
@@ -134,7 +143,13 @@ class RecordingController extends StateNotifier<RecordingState> {
     if (state.started || _starting) return;
     final session = await _recorder.activeSession();
     if (session == null || !mounted || state.started || _starting) return;
+    _adopt(session);
+  }
+
+  void _adopt(ActiveRecorderSession session) {
     debugPrint('Adopting running native recording: ${session.path}');
+    // Recovery must not offer the file this session is still writing.
+    _ref.read(liveSessionPathProvider.notifier).state = session.path;
     _sessionFile.begin(session.path);
     _recordingStartedAt =
         session.startedAt ?? DateTime.now().subtract(session.elapsed);
@@ -277,6 +292,15 @@ class RecordingController extends StateNotifier<RecordingState> {
     if (state.started || _starting) return;
     _starting = true;
     try {
+      // The native recorder may already be running a session this isolate
+      // hasn't adopted yet (Activity recreated while the probe was still
+      // in flight). Starting would fail with "already running", and the
+      // failure cleanup would then stop and delete that recording.
+      final running = await _recorder.activeSession();
+      if (running != null) {
+        if (mounted && !state.started) _adopt(running);
+        return;
+      }
       await _start(
         micEnabled: micEnabled,
         systemMode: systemMode,

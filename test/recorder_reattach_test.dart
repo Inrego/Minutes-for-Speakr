@@ -1,9 +1,13 @@
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:speakr_app/api/models.dart';
+import 'package:speakr_app/features/library/library_controller.dart';
 import 'package:speakr_app/features/live/live_controller.dart';
 import 'package:speakr_app/features/live/recording_state.dart';
 import 'package:speakr_app/services/audio/live_audio_recorder.dart';
 import 'package:speakr_app/services/audio/native_live_audio_recorder.dart';
+import 'package:speakr_app/services/recordings/live_recording_files.dart';
 
 // Issue #16, fix 4: the Android recorder outlives the Activity, so a fresh
 // Flutter engine can attach while a native session is still running. It
@@ -111,5 +115,65 @@ void main() {
     expect(s.systemMode, SystemAudioMode.allSystem);
     // Session settings the recorder doesn't know about are kept.
     expect(s.speakers, 3);
+  });
+  group('RecordingController adoption', () {
+    // The controller builds the `record` plugin fallback synchronously.
+    const recordPlugin = MethodChannel('com.llfbandit.record/messages');
+    setUp(() => messenger.setMockMethodCallHandler(
+        recordPlugin, (call) async => null));
+    tearDown(() => messenger.setMockMethodCallHandler(recordPlugin, null));
+
+    ProviderContainer makeContainer() {
+      final c = ProviderContainer(overrides: [
+        tagsProvider.overrideWith((_) async => const <Tag>[]),
+        foldersProvider.overrideWith((_) async => const <Folder>[]),
+      ]);
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    test('adopts a running native session and hides its file from recovery',
+        () async {
+      mockChannel((call) => switch (call.method) {
+            'activeSession' => {
+                'path': '/files/recordings/speakr_5.m4a',
+                'elapsedMs': 90000,
+              },
+            'getLevel' => 0.0,
+            _ => false,
+          });
+      final c = makeContainer();
+      await c.read(recordingControllerProvider.notifier).recorderReady;
+      final s = c.read(recordingControllerProvider);
+      expect(s.started, isTrue);
+      expect(s.elapsedSeconds, 90);
+      expect(c.read(liveSessionPathProvider), '/files/recordings/speakr_5.m4a');
+    });
+
+    test('start adopts a running session instead of starting another',
+        () async {
+      var session = false;
+      final calls = <String>[];
+      mockChannel((call) {
+        calls.add(call.method);
+        return switch (call.method) {
+          'activeSession' =>
+            session ? {'path': '/files/recordings/speakr_6.m4a'} : null,
+          'getLevel' => 0.0,
+          _ => false,
+        };
+      });
+      final c = makeContainer();
+      final controller = c.read(recordingControllerProvider.notifier);
+      await controller.recorderReady;
+      expect(c.read(recordingControllerProvider).started, isFalse);
+      // Another engine's session shows up after the probe.
+      session = true;
+      await controller.start();
+      expect(c.read(recordingControllerProvider).started, isTrue);
+      expect(c.read(liveSessionPathProvider), '/files/recordings/speakr_6.m4a');
+      expect(calls, isNot(contains('start')));
+      expect(calls, isNot(contains('stop')));
+    });
   });
 }
