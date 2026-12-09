@@ -25,7 +25,7 @@ A Flutter client (Android, iOS, Windows desktop) for **Speakr**, a self-hosted a
 | Markdown | `flutter_markdown_plus` | Summary tab. |
 | Fonts | Bundled static TTFs (Inter Tight, Source Serif 4, JetBrains Mono) | Assets under [`assets/fonts/`](assets/fonts/), registered per weight/style in `pubspec.yaml`. Nothing is fetched at runtime; `google_fonts` is **not** a dependency. |
 | Permissions | `permission_handler` | Mic only. |
-| "Save as…" (audio export) | [`lib/services/export/`](lib/services/export/) | Android: system share sheet via `packages/speakr_saf` (hand-rolled read-only `SpeakrShareProvider`, no storage permission, no androidx dep). Windows: `file_picker` save dialog + copy. iOS: hidden. Remote audio is downloaded with `SpeakrApi.downloadAudio` (auth via interceptor, never in the URL). |
+| "Save as…" (audio export) | [`lib/services/export/`](lib/services/export/) | Android: system share sheet via `packages/speakr_saf` (hand-rolled read-only `SpeakrShareProvider`, no storage permission, no androidx dep). Windows: `file_picker` save dialog + copy. iOS: hidden. Offered on recording detail, pending library rows and Settings → Unsaved recordings. Remote audio is downloaded with `SpeakrApi.downloadAudio` (auth via interceptor, never in the URL). |
 
 ## Layout
 

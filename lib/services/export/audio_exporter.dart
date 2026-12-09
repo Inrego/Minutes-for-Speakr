@@ -100,13 +100,14 @@ class AndroidShareExporter implements AudioExporter {
   }) async {
     switch (source) {
       case FileExportSource(:final file):
-        // The share target sees the file's own name, so make sure it
-        // carries the suggested one (cheap rename inside the staging dir).
-        var shared = file;
-        if (p.basename(file.path) != fileName) {
-          shared = await file.rename(p.join(file.parent.path, fileName));
-        }
-        await SpeakrSaf.shareFile(shared.path, chooserTitle: _title);
+        // The share target sees the staged file's name. The plugin copies
+        // a file from elsewhere (a pending or unsaved recording) under
+        // [fileName] and never renames the original.
+        await SpeakrSaf.shareFile(
+          file.path,
+          name: fileName,
+          chooserTitle: _title,
+        );
       case DocumentExportSource(:final uri):
         await SpeakrSaf.shareDocument(
           uri,

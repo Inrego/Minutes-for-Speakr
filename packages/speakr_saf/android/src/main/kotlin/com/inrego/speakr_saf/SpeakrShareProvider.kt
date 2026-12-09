@@ -31,12 +31,24 @@ class SpeakrShareProvider : ContentProvider() {
 
         fun shareRoot(context: Context) = File(context.cacheDir, SHARE_DIR)
 
+        /**
+         * Whether [file] lies strictly below [root] once both are made
+         * canonical. Not `relativeToOrNull`, which returns a `../` path
+         * rather than null for files outside the base.
+         */
+        fun isInside(file: File, root: File): Boolean {
+            val r = root.canonicalFile.path
+            return file.canonicalFile.path.startsWith(r + File.separator)
+        }
+
         /** content:// URI for [file], which must live under [shareRoot]. */
         fun uriFor(context: Context, file: File): Uri {
             val root = shareRoot(context).canonicalFile
             val canonical = file.canonicalFile
-            val relative = canonical.relativeToOrNull(root)
-                ?: throw IllegalArgumentException("$file is outside the share directory")
+            if (!isInside(canonical, root)) {
+                throw IllegalArgumentException("$file is outside the share directory")
+            }
+            val relative = canonical.relativeTo(root)
             val builder = Uri.Builder().scheme("content").authority(authority(context))
             relative.invariantSeparatorsPath.split('/').forEach { builder.appendPath(it) }
             return builder.build()
@@ -56,7 +68,7 @@ class SpeakrShareProvider : ContentProvider() {
         val root = shareRoot(ctx).canonicalFile
         val file = File(root, uri.pathSegments.joinToString(File.separator)).canonicalFile
         // Reject anything that escapes the share root (e.g. "..").
-        if (file.relativeToOrNull(root) == null || file.path == root.path) {
+        if (!isInside(file, root)) {
             throw FileNotFoundException("Not shareable: $uri")
         }
         if (!file.isFile) throw FileNotFoundException("Missing: $uri")

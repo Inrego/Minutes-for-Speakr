@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../api/providers.dart';
+import '../../services/export/audio_exporter.dart';
 import '../../services/preferences/time_format_preference.dart';
 import '../../services/preferences/time_format_providers.dart';
 import '../../services/recordings/live_recording_files.dart';
@@ -14,11 +15,19 @@ import '../../widgets/speakr_icons.dart';
 import '../library/library_controller.dart';
 
 /// Lists live recordings that were never uploaded (a failed Save, a crash,
-/// the app being killed mid-session) and lets the user upload or delete
-/// each one. Reached from Settings and from the launch prompt.
-///
-/// Export via the share sheet is not offered: it would need a new
-/// dependency (share_plus). "Save as" is planned separately.
+/// the app being killed mid-session) and lets the user upload, save
+/// elsewhere ("Save as…": share sheet on Android, Save dialog on Windows)
+/// or delete each one. Reached from Settings and from the launch prompt.
+/// File name offered when saving an unsaved recording elsewhere, e.g.
+/// `Minutes recording 2026-11-20 14.05.m4a` (local time it started).
+String orphanExportFileName(OrphanRecording r) {
+  String two(int v) => v.toString().padLeft(2, '0');
+  final t = r.startedAt;
+  final ext = r.isVideo ? 'mp4' : 'm4a';
+  return 'Minutes recording ${t.year}-${two(t.month)}-${two(t.day)} '
+      '${two(t.hour)}.${two(t.minute)}.$ext';
+}
+
 class UnsavedRecordingsScreen extends ConsumerStatefulWidget {
   const UnsavedRecordingsScreen({super.key});
 
@@ -67,6 +76,20 @@ class _UnsavedRecordingsScreenState
     }
   }
 
+  Future<void> _saveAs(OrphanRecording r) async {
+    // The list may be stale; never hand out a file a session now owns.
+    if (ref.read(liveSessionPathProvider) == r.file.path) return;
+    try {
+      final result = await ref
+          .read(audioExporterProvider)
+          .export(FileExportSource(r.file), fileName: orphanExportFileName(r));
+      final msg = exportResultMessage(result);
+      if (msg != null) _snack(msg);
+    } catch (e) {
+      _snack('Could not save the recording: $e');
+    }
+  }
+
   Future<void> _delete(OrphanRecording r, String when) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -103,6 +126,7 @@ class _UnsavedRecordingsScreenState
   @override
   Widget build(BuildContext context) {
     final orphans = ref.watch(orphanRecordingsProvider);
+    final canExport = ref.watch(audioExporterProvider).isSupported;
     final pref = ref.watch(timeFormatPreferenceProvider).asData?.value ??
         TimeFormatPreference.system;
     final use24 = resolveUse24Hour(pref, context);
@@ -170,6 +194,7 @@ class _UnsavedRecordingsScreenState
                           progress: _uploading[r.file.path],
                           uploading: _uploading.containsKey(r.file.path),
                           onUpload: () => _upload(r),
+                          onSaveAs: canExport ? () => _saveAs(r) : null,
                           onDelete: () =>
                               _delete(r, _describe(r.startedAt, use24)),
                         ),
@@ -209,6 +234,7 @@ class _OrphanRow extends StatelessWidget {
     required this.progress,
     required this.uploading,
     required this.onUpload,
+    required this.onSaveAs,
     required this.onDelete,
   });
 
@@ -217,6 +243,9 @@ class _OrphanRow extends StatelessWidget {
   final double? progress;
   final bool uploading;
   final VoidCallback onUpload;
+
+  /// "Save as…"; null where the platform can't export (iOS).
+  final VoidCallback? onSaveAs;
   final VoidCallback onDelete;
 
   @override
@@ -252,6 +281,14 @@ class _OrphanRow extends StatelessWidget {
                     size: 14,
                     color: uploading ? SpeakrColors.muted : SpeakrColors.ink)),
           ),
+          if (onSaveAs != null)
+            Tooltip(
+              message: 'Save as…',
+              child: GhostIconButton(
+                icon: SpeakrIcon.download,
+                onTap: uploading ? null : onSaveAs,
+              ),
+            ),
           GhostIconButton(
             icon: SpeakrIcon.trash,
             onTap: uploading ? null : onDelete,

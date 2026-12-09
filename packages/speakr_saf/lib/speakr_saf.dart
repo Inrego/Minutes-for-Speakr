@@ -158,12 +158,19 @@ class SpeakrSaf {
     return path;
   }
 
-  /// Opens the system share sheet for the local file at [path]. A file
-  /// outside the [prepareShareDir] area is copied in first. Completes once
-  /// the sheet is shown; there is no result for what the user picked.
-  static Future<void> shareFile(String path, {String? chooserTitle}) =>
+  /// Opens the system share sheet for the local file at [path], offered
+  /// as [name] (default: the file's own name). A file outside the
+  /// [prepareShareDir] area is copied in first and never modified.
+  /// Completes once the sheet is shown; there is no result for what the
+  /// user picked.
+  static Future<void> shareFile(
+    String path, {
+    String? name,
+    String? chooserTitle,
+  }) =>
       _channel.invokeMethod<void>('shareFile', {
         'path': path,
+        'name': name,
         'chooserTitle': chooserTitle,
       });
 

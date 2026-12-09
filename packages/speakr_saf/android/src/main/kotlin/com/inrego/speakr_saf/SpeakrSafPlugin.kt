@@ -130,7 +130,11 @@ class SpeakrSafPlugin :
             "prepareShareDir" -> background(result) { prepareShareDir().absolutePath }
             "shareFile" -> background(result) {
                 val path = requireArg(call, "path")
-                shareFile(File(path), call.argument<String>("chooserTitle"))
+                shareFile(
+                    File(path),
+                    call.argument<String>("name"),
+                    call.argument<String>("chooserTitle"),
+                )
                 null
             }
             "shareDocument" -> background(result) {
@@ -344,16 +348,30 @@ class SpeakrSafPlugin :
         return dir
     }
 
-    /** Opens the share sheet for [file], copying it into the share dir first if needed. */
-    private fun shareFile(file: File, chooserTitle: String?) {
+    /**
+     * Opens the share sheet for [file] under [name] (default: its own
+     * name). A file outside the share dir is copied in first and left
+     * untouched; one already staged there is renamed in place if needed.
+     */
+    private fun shareFile(file: File, name: String?, chooserTitle: String?) {
         if (!file.isFile) throw java.io.FileNotFoundException("Missing: $file")
-        val root = SpeakrShareProvider.shareRoot(context).canonicalFile
-        val staged = if (file.canonicalFile.relativeToOrNull(root) != null) {
-            file
-        } else {
-            val target = File(prepareShareDir(), file.name)
-            file.copyTo(target, overwrite = true)
-            target
+        // Only a bare file name; never a path the caller smuggles in.
+        val display = name?.let { File(it).name }?.takeIf { it.isNotBlank() } ?: file.name
+        val root = SpeakrShareProvider.shareRoot(context)
+        val staged = when {
+            !SpeakrShareProvider.isInside(file, root) -> {
+                val target = File(prepareShareDir(), display)
+                file.copyTo(target, overwrite = true)
+                target
+            }
+            file.name == display -> file
+            else -> {
+                val target = File(file.parentFile, display)
+                if (!file.renameTo(target)) {
+                    throw java.io.IOException("Could not rename $file to $display")
+                }
+                target
+            }
         }
         launchShare(
             SpeakrShareProvider.uriFor(context, staged),
