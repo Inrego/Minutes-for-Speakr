@@ -6,6 +6,7 @@ import 'package:speakr_app/features/library/library_controller.dart';
 import 'package:speakr_app/features/live/live_controller.dart';
 import 'package:speakr_app/features/live/recording_state.dart';
 import 'package:speakr_app/services/audio/live_audio_recorder.dart';
+import 'package:speakr_app/services/audio/live_audio_recorder_factory.dart';
 import 'package:speakr_app/services/audio/native_live_audio_recorder.dart';
 import 'package:speakr_app/services/recordings/live_recording_files.dart';
 
@@ -119,9 +120,16 @@ void main() {
   group('RecordingController adoption', () {
     // The controller builds the `record` plugin fallback synchronously.
     const recordPlugin = MethodChannel('com.llfbandit.record/messages');
-    setUp(() => messenger.setMockMethodCallHandler(
-        recordPlugin, (call) async => null));
-    tearDown(() => messenger.setMockMethodCallHandler(recordPlugin, null));
+    setUp(() {
+      messenger.setMockMethodCallHandler(recordPlugin, (call) async => null);
+      // Use the native recorder on every host OS, as Android does.
+      LiveAudioRecorderFactory.debugCreateAsyncOverride =
+          NativeLiveAudioRecorder.probe;
+    });
+    tearDown(() {
+      messenger.setMockMethodCallHandler(recordPlugin, null);
+      LiveAudioRecorderFactory.debugCreateAsyncOverride = null;
+    });
 
     ProviderContainer makeContainer() {
       final c = ProviderContainer(overrides: [

@@ -23,10 +23,17 @@ class LiveAudioRecorderFactory {
     return RecordPluginAudioRecorder();
   }
 
+  /// Tests set this to pick the recorder regardless of the host OS
+  /// (CI runs on Linux, where [createAsync] would pick the fallback).
+  @visibleForTesting
+  static Future<LiveAudioRecorder> Function()? debugCreateAsyncOverride;
+
   /// Asynchronously instantiates the best available recorder. Probes
   /// the native channel on Windows/Android to confirm system-audio
   /// support before reporting it through `supportsSystemAudio`.
   static Future<LiveAudioRecorder> createAsync() async {
+    final override = debugCreateAsyncOverride;
+    if (override != null) return override();
     if (kIsWeb) return RecordPluginAudioRecorder();
     if (Platform.isWindows || Platform.isAndroid) {
       try {
