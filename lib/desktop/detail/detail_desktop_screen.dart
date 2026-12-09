@@ -15,6 +15,7 @@ import '../../features/detail/tabs/chat_tab.dart';
 import '../../features/detail/tabs/summary_tab.dart';
 import '../../features/library/library_controller.dart';
 import '../../services/credentials_store.dart';
+import '../../services/export/audio_exporter.dart';
 import '../../services/preferences/time_format_preference.dart';
 import '../../services/preferences/time_format_providers.dart';
 import '../../theme/colors.dart';
@@ -255,6 +256,7 @@ class _BreadcrumbBar extends ConsumerWidget {
 
     final highlighted = recording.isHighlighted;
     final inInbox = recording.isInbox;
+    final saveAs = saveAsMenuText(ref.watch(audioExporterProvider), recording);
 
     return Container(
       decoration: const BoxDecoration(
@@ -316,6 +318,13 @@ class _BreadcrumbBar extends ConsumerWidget {
                       : 'Moved to inbox',
                 ),
               ),
+              if (saveAs != null)
+                DesktopActionItem(
+                  icon: SpeakrIcon.download,
+                  label: saveAs.label,
+                  subtitle: saveAs.subtitle,
+                  onTap: () => saveRecordingAs(context, recording: recording),
+                ),
               DesktopActionItem(
                 dividerAbove: true,
                 icon: SpeakrIcon.search,

@@ -19,6 +19,13 @@ class SpeakrApiException implements Exception {
   String toString() => 'SpeakrApiException($statusCode): $message';
 }
 
+/// Header metadata from [SpeakrApi.downloadAudio].
+class AudioDownload {
+  const AudioDownload({this.contentType, this.contentDisposition});
+  final String? contentType;
+  final String? contentDisposition;
+}
+
 class SpeakrApi {
   SpeakrApi(this._dio);
 
@@ -166,6 +173,33 @@ class SpeakrApi {
         options: sendTimeout == null ? null : Options(sendTimeout: sendTimeout),
       );
       return Recording.fromJson(_unwrap(res.data ?? {}, 'recording'));
+    } on DioException catch (e) {
+      throw _toApiException(e);
+    }
+  }
+
+  /// Streams the recording's audio into [savePath]. The auth headers come
+  /// from [AuthInterceptor] at request time; the token is never put in the
+  /// URL. Returns the response headers the caller needs to name the file.
+  Future<AudioDownload> downloadAudio(
+    int id,
+    String savePath, {
+    void Function(int received, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      final res = await _dio.download(
+        '/recordings/$id/audio',
+        savePath,
+        onReceiveProgress: onProgress,
+        cancelToken: cancelToken,
+        // The interceptor defaults Accept to JSON; this is a binary body.
+        options: Options(headers: {'Accept': '*/*'}),
+      );
+      return AudioDownload(
+        contentType: res.headers.value(Headers.contentTypeHeader),
+        contentDisposition: res.headers.value('content-disposition'),
+      );
     } on DioException catch (e) {
       throw _toApiException(e);
     }

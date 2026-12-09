@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../api/models.dart';
+import '../../services/export/audio_exporter.dart';
 import '../../services/preferences/time_format_preference.dart';
 import '../../services/preferences/time_format_providers.dart';
 import '../../theme/colors.dart';
@@ -21,6 +22,7 @@ import '../../widgets/tag_chip.dart';
 import '../auto_upload/auto_upload_controller.dart';
 import '../auto_upload/auto_upload_settings_store.dart';
 import '../auto_upload/auto_upload_worker.dart';
+import '../auto_upload/export_pending_file.dart';
 import '../live/live_controller.dart';
 import 'library_controller.dart';
 import 'library_filter_bar.dart';
@@ -459,6 +461,56 @@ class _PendingTileState extends ConsumerState<_PendingTile> {
     ref.invalidate(pendingFileErrorsProvider);
   }
 
+  /// Overflow sheet for a local file: the row's own action plus "Save as…".
+  Future<void> _showActions({
+    required VoidCallback? primary,
+    required bool hasError,
+  }) {
+    final saveAsSubtitle = ref.read(audioExporterProvider).usesShareSheet
+        ? 'Share the file or save it to your files'
+        : 'Save a copy to a folder';
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: SpeakrColors.bg,
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (primary != null)
+                ListTile(
+                  leading: SpeakrIconView(
+                    hasError ? SpeakrIcon.flag : SpeakrIcon.refresh,
+                  ),
+                  title: Text(
+                    hasError ? 'View error' : 'Upload now',
+                    style: SpeakrText.sans(size: 14),
+                  ),
+                  onTap: () {
+                    Navigator.of(sheetCtx).pop();
+                    primary();
+                  },
+                ),
+              ListTile(
+                leading: const SpeakrIconView(SpeakrIcon.download),
+                title: Text('Save as…', style: SpeakrText.sans(size: 14)),
+                subtitle: Text(
+                  saveAsSubtitle,
+                  style: SpeakrText.sans(size: 12, color: SpeakrColors.muted),
+                ),
+                onTap: () {
+                  Navigator.of(sheetCtx).pop();
+                  savePendingFileAs(context, widget.pending.file);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.pending;
@@ -478,10 +530,14 @@ class _PendingTileState extends ConsumerState<_PendingTile> {
       onTap = () => _confirmAndUpload();
     }
 
+    final canExport = ref.watch(audioExporterProvider).isSupported;
+    void showActions() => _showActions(primary: onTap, hasError: hasError);
+
     return InkWell(
       onTap: onTap,
+      onLongPress: canExport ? showActions : null,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(24, 14, 24, 14),
+        padding: EdgeInsets.fromLTRB(24, 14, canExport ? 12 : 24, 14),
         decoration: const BoxDecoration(
           border: Border(top: BorderSide(color: SpeakrColors.line)),
         ),
@@ -530,6 +586,16 @@ class _PendingTileState extends ConsumerState<_PendingTile> {
               const _ErrorBadge()
             else
               const _NotUploadedBadge(),
+            if (canExport)
+              Transform.translate(
+                // Centre the 36px hit target on the badge's line.
+                offset: const Offset(0, -8),
+                child: GhostIconButton(
+                  icon: SpeakrIcon.more,
+                  size: 16,
+                  onTap: showActions,
+                ),
+              ),
           ],
         ),
       ),

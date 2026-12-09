@@ -7,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 
 import '../../api/models.dart';
 import '../../services/credentials_store.dart';
+import '../../services/export/audio_exporter.dart';
 import '../../theme/colors.dart';
 import '../../theme/typography.dart';
 import '../../utils/formatters.dart';
@@ -229,6 +230,7 @@ class _MoreSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final inInbox = recording.isInbox;
     final highlighted = recording.isHighlighted;
+    final saveAs = saveAsMenuText(ref.watch(audioExporterProvider), recording);
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -273,6 +275,19 @@ class _MoreSheet extends ConsumerWidget {
                 );
               },
             ),
+            if (saveAs != null)
+              ListTile(
+                leading: const SpeakrIconView(SpeakrIcon.download),
+                title: Text(saveAs.label, style: SpeakrText.sans(size: 14)),
+                subtitle: Text(
+                  saveAs.subtitle,
+                  style: SpeakrText.sans(size: 12, color: SpeakrColors.muted),
+                ),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  saveRecordingAs(context, recording: recording);
+                },
+              ),
             const Divider(color: SpeakrColors.line, height: 1),
             ListTile(
               leading: const SpeakrIconView(SpeakrIcon.search),

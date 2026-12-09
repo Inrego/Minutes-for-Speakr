@@ -26,7 +26,8 @@ class AuthInterceptor extends Interceptor {
       options.headers['X-API-Token'] = c.token;
       options.headers['Authorization'] = 'Bearer ${c.token}';
     }
-    options.headers['Accept'] = 'application/json';
+    // Default only: binary downloads (audio export) ask for '*/*'.
+    options.headers.putIfAbsent('Accept', () => 'application/json');
     handler.next(options);
   }
 }
