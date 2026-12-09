@@ -47,6 +47,7 @@ RecordingState adoptedRecordingState(
           ? SystemAudioMode.allSystem
           : SystemAudioMode.off,
       audioLevel: 0.0,
+      recorderFailed: false,
     );
 
 class RecordingController extends StateNotifier<RecordingState> {
@@ -164,6 +165,8 @@ class RecordingController extends StateNotifier<RecordingState> {
       }
     });
     _subscribeAudioLevel();
+    // An adopted session can die like any other; watch it the same way.
+    _beginHealthChecks();
     state = adoptedRecordingState(state, session);
   }
 
