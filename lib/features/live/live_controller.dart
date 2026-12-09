@@ -7,7 +7,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../api/models.dart';
@@ -16,6 +15,7 @@ import '../../services/audio/live_audio_recorder.dart';
 import '../../services/audio/live_audio_recorder_factory.dart';
 import '../../services/auto_record/auto_record_providers.dart';
 import '../../services/auto_record/auto_record_settings.dart';
+import '../../services/recordings/live_recording_files.dart';
 import '../../routing/router.dart';
 import '../library/library_controller.dart';
 import 'mini/mini_ipc.dart';
@@ -360,10 +360,13 @@ class RecordingController extends StateNotifier<RecordingState> {
       }
     }
 
-    final dir = await getTemporaryDirectory();
+    final dir = await liveRecordingsDirectory();
     final ts = DateTime.now().millisecondsSinceEpoch;
     final ext = videoWindow != null ? 'mp4' : 'm4a';
     final path = '${dir.path}${Platform.pathSeparator}speakr_$ts.$ext';
+    // Published before the recorder creates the file, so recovery never
+    // offers a file this session is writing.
+    _ref.read(liveSessionPathProvider.notifier).state = path;
     try {
       await _recorder.start(
         path: path,
@@ -731,6 +734,7 @@ class RecordingController extends StateNotifier<RecordingState> {
   }
 
   Future<void> _cleanupAfterFailure() async {
+    _ref.read(liveSessionPathProvider.notifier).state = null;
     _ticker?.cancel();
     _ticker = null;
     _unsubscribeAudioLevel();
@@ -815,6 +819,7 @@ class RecordingController extends StateNotifier<RecordingState> {
   void _resetSession() {
     _recordingStartedAt = null;
     _sessionFile.clear();
+    _ref.read(liveSessionPathProvider.notifier).state = null;
     state = RecordingState(
       // Preserve capability flags across sessions — they don't change
       // at runtime and re-probing would waste a round trip.

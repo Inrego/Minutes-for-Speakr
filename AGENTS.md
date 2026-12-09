@@ -21,7 +21,7 @@ A Flutter client (Android, iOS, Windows desktop) for **Speakr**, a self-hosted a
 | Routing | `go_router` | [`lib/routing/router.dart`](lib/routing/router.dart). |
 | Secure storage | `flutter_secure_storage` | [`lib/services/credentials_store.dart`](lib/services/credentials_store.dart) — server URL + API token only. Never log either. |
 | Audio playback | `just_audio` | Auth-headered URL passed via `setUrl(url, headers: {...})`. |
-| Audio capture | `record` | Outputs AAC m4a in `getTemporaryDirectory()`; uploaded then deleted. |
+| Audio capture | `record` / native recorder | Live sessions write `speakr_<epoch ms>.m4a` (`.mp4` with video) to `<application support>/recordings` ([`live_recording_files.dart`](lib/services/recordings/live_recording_files.dart)), not the cache, which Android may purge; uploaded then deleted. Leftovers are offered at launch and under Settings → Unsaved recordings. |
 | Markdown | `flutter_markdown_plus` | Summary tab. |
 | Fonts | Bundled static TTFs (Inter Tight, Source Serif 4, JetBrains Mono) | Assets under [`assets/fonts/`](assets/fonts/), registered per weight/style in `pubspec.yaml`. Nothing is fetched at runtime; `google_fonts` is **not** a dependency. |
 | Permissions | `permission_handler` | Mic only. |

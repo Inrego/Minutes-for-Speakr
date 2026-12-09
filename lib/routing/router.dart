@@ -15,6 +15,7 @@ import '../features/live/live_screen.dart';
 import '../features/onboarding/onboarding_screen.dart';
 import '../features/settings/auto_record_settings_screen.dart';
 import '../features/settings/settings_screen.dart';
+import '../features/settings/unsaved_recordings_screen.dart';
 import '../responsive/breakpoints.dart';
 import '../services/credentials_store.dart';
 import '../theme/colors.dart';
@@ -102,6 +103,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/settings/auto-record',
         builder: (_, __) => const AutoRecordSettingsScreen(),
+      ),
+      GoRoute(
+        path: UnsavedRecordingsScreen.route,
+        builder: (_, __) => const UnsavedRecordingsScreen(),
       ),
     ],
     errorBuilder: (_, state) => Scaffold(
