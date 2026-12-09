@@ -2,6 +2,7 @@
 // One method per OpenAPI operation that the UI actually calls. Other
 // operations from openapi/speakr-openapi.json can be added as needed.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -51,16 +52,54 @@ class SpeakrApi {
     return RecordingPage.fromJson(res);
   }
 
-  // Uses the unofficial /api/recordings/{id} endpoint (no /v1) — it returns
-  // richer data than the v1 detail endpoint, including audio_duration.
+  // Prefers the unofficial /api/recordings/{id} endpoint (no /v1): it returns
+  // the transcription as JSON-encoded speaker segments, which the transcript
+  // tab renders per speaker. That route is a web-app route, not part of the
+  // documented API, so on some servers (older Speakr versions, or a reverse
+  // proxy that only forwards /api/v1) it answers with an HTML page or an
+  // error instead (issue #14). Then fall back to the documented v1 detail
+  // endpoint, whose transcription is plain formatted text, and swap in the
+  // speaker segments from the v1 transcript endpoint when the server has it.
   Future<Recording> getRecording(int id) async {
-    final res = await _request<Map<String, dynamic>>(
-      () => _dio.get<Map<String, dynamic>>(
-        '/recordings/$id',
-        options: Options(extra: {'useRootApi': true}),
-      ),
-    );
-    return Recording.fromJson(_unwrap(res, 'recording'));
+    try {
+      final res = await _request<Map<String, dynamic>>(
+        () => _dio.get<Map<String, dynamic>>(
+          '/recordings/$id',
+          options: Options(extra: {'useRootApi': true}),
+        ),
+      );
+      return Recording.fromJson(_unwrap(res, 'recording'));
+    } on SpeakrApiException {
+      final res = await _get<Map<String, dynamic>>('/recordings/$id');
+      final recording = Recording.fromJson(_unwrap(res, 'recording'));
+      final text = recording.transcription;
+      if (text == null || text.trim().isEmpty) return recording;
+      final segments = await _transcriptSegments(id);
+      if (segments == null) return recording;
+      // Same JSON-encoded segment list the root endpoint returns, so the
+      // transcript tab renders it per speaker either way.
+      return recording.copyWith(transcription: jsonEncode(segments));
+    }
+  }
+
+  // GET /api/v1/recordings/{id}/transcript?format=json answers
+  // {kind: 'segments', segments: [{speaker, sentence, start_time, end_time,
+  // ...}]} for a diarized transcript. Returns null when the server lacks the
+  // endpoint, the transcript is plain text, or anything else goes wrong — the
+  // caller then keeps the formatted text from the detail endpoint.
+  Future<List<Map<String, dynamic>>?> _transcriptSegments(int id) async {
+    try {
+      final res = await _get<dynamic>(
+        '/recordings/$id/transcript',
+        query: {'format': 'json'},
+      );
+      final raw = res is Map ? res['segments'] : null;
+      if (raw is! List) return null;
+      final segments = raw.whereType<Map<String, dynamic>>().toList();
+      return segments.isEmpty ? null : segments;
+    } on SpeakrApiException {
+      return null;
+    }
   }
 
   Future<RecordingStatusResponse> getStatus(int id) async {
@@ -349,7 +388,14 @@ class SpeakrApi {
   SpeakrApiException _toApiException(DioException e) {
     final code = e.response?.statusCode;
     final data = e.response?.data;
-    String msg = e.message ?? 'Network error';
+    // A 2xx body Dio can't cast to the requested type (e.g. an HTML page where
+    // JSON was expected) surfaces as an unknown-type DioException with no
+    // message and a TypeError as its error. Say so instead of "Network error".
+    String msg =
+        e.message ??
+        (e.error is TypeError
+            ? 'Unexpected response from server (not JSON)'
+            : 'Network error');
     if (data is Map<String, dynamic>) {
       msg = (data['error'] ?? data['message'] ?? msg).toString();
     } else if (data is String && data.isNotEmpty) {
