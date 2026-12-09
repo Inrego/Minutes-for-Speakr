@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speakr_app/api/models.dart';
 import 'package:speakr_app/api/speakr_api.dart';
+import 'package:speakr_app/features/auto_upload/auto_upload_settings.dart';
 import 'package:speakr_app/features/auto_upload/auto_upload_settings_store.dart';
 import 'package:speakr_app/features/auto_upload/auto_upload_worker.dart';
 
@@ -131,6 +132,26 @@ void main() {
       await scan();
       expect(store.readUploadedFiles(), isEmpty);
     });
+  });
+
+  test('a disabled folder keeps its markers, so re-enabling it does not '
+      're-upload', () async {
+    final other = await Directory.systemTemp.createTemp('auto_upload_other_');
+    addTearDown(() => other.delete(recursive: true));
+    final store = await configure({'deleteAfterUpload': false});
+    writeRecording('call.m4a', 'audio');
+    await scan();
+    expect(api.uploadedNames, ['call.m4a']);
+
+    final f1 = store.readAll().single;
+    final f2 = FolderUploadConfig.newEntry(folderPath: other.path);
+    await store.writeAll([f1.copyWith(enabled: false), f2]);
+    await scan();
+    expect(store.readUploadedFiles(), isNotEmpty);
+
+    await store.writeAll([f1, f2]);
+    await scan();
+    expect(api.uploadedNames, ['call.m4a'], reason: 'no re-upload');
   });
 
   group('deleteAfterUpload ON', () {

@@ -545,8 +545,8 @@ Future<bool> runAutoUploadScan({
 }) async {
   final store = await AutoUploadSettingsStore.open();
   await store.reload();
-  final configs = store
-      .readAll()
+  final allConfigs = store.readAll();
+  final configs = allConfigs
       .where((c) => c.enabled && c.hasFolder)
       .toList(growable: false);
   if (configs.isEmpty) {
@@ -603,7 +603,27 @@ Future<bool> runAutoUploadScan({
         }
       }
       await store.pruneFileErrors(seenKeys);
-      await store.pruneUploadedFiles(seenSignatures);
+      // Uploaded markers are also what keeps a keep-after-upload folder's
+      // files from going up again, so a disabled folder's files must count
+      // as present too: otherwise turning a folder off and on again would
+      // re-upload everything in it. If one can't be listed, skip the prune.
+      var canPruneUploaded = true;
+      for (final config in allConfigs) {
+        if (config.enabled || !config.hasFolder) continue;
+        if (config.needsAndroidGrant) {
+          canPruneUploaded = false;
+          continue;
+        }
+        try {
+          for (final file in await listCandidateFiles(config)) {
+            final signature = await _fileSignature(file);
+            if (signature != null) seenSignatures[file.key] = signature;
+          }
+        } catch (_) {
+          canPruneUploaded = false;
+        }
+      }
+      if (canPruneUploaded) await store.pruneUploadedFiles(seenSignatures);
     }
     final uploadedFiles = store.readUploadedFiles();
     final processedKeys = <String>{};
