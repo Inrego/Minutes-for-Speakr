@@ -213,10 +213,13 @@ class AutoUploadSettingsStore {
     await _writeFileErrors(next);
   }
 
-  // ── Uploaded-but-not-deleted guard ────────────────────────────────────────
-  /// Paths whose upload completed, but whose local delete failed. The value is
-  /// a lightweight file signature so a replaced file at the same path can
-  /// still upload normally.
+  // ── Already-uploaded record ───────────────────────────────────────────────
+  /// Files whose upload completed but which are still on disk: either the
+  /// folder keeps files after upload (`deleteAfterUpload` off) or the local
+  /// delete failed. Keyed by [AutoUploadFile.key] (absolute path on Windows,
+  /// SAF document URI on Android); the value is a `size:mtimeMs` signature
+  /// so a replaced file at the same path still uploads normally. Entries
+  /// written before mtime was recorded hold just `size` and still match.
   Map<String, String> readUploadedFiles() {
     final raw = _prefs.getString(_kUploadedFiles);
     if (raw == null || raw.isEmpty) return const {};
@@ -260,15 +263,10 @@ class AutoUploadSettingsStore {
     if (current.isEmpty) return;
     final next = <String, String>{
       for (final e in current.entries)
-        if (_signaturesMatch(existing[e.key], e.value)) e.key: e.value,
+        if (uploadedSignatureMatches(e.value, existing[e.key])) e.key: e.value,
     };
     if (next.length == current.length) return;
     await _writeUploadedFiles(next);
-  }
-
-  bool _signaturesMatch(String? current, String stored) {
-    if (current == null) return false;
-    return stored == current || stored.startsWith('$current:');
   }
 
   // ── Key migration ─────────────────────────────────────────────────────────
@@ -320,6 +318,15 @@ class AutoUploadSettingsStore {
     }
     return out;
   }
+}
+
+/// True when [current] (the file's `size:mtimeMs` signature now) is the
+/// same file that produced the [stored] uploaded-file marker. A legacy
+/// size-only marker matches any current signature with that size.
+bool uploadedSignatureMatches(String? stored, String? current) {
+  if (stored == null || current == null) return false;
+  if (stored == current) return true;
+  return !stored.contains(':') && current.startsWith('$stored:');
 }
 
 class AutoUploadLock {

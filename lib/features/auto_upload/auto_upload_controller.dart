@@ -191,6 +191,9 @@ class FolderConfigsController {
   Future<void> setMaxSpeakers(String id, int? n) =>
       _patch(id, (c) => c.copyWith(maxSpeakers: n));
 
+  Future<void> setDeleteAfterUpload(String id, bool v) =>
+      _patch(id, (c) => c.copyWith(deleteAfterUpload: v));
+
   Future<void> setAutoDeleteShorterThanSeconds(String id, int? seconds) =>
       _patch(id, (c) => c.copyWith(autoDeleteShorterThanSeconds: seconds));
 }
@@ -230,8 +233,13 @@ final pendingFileErrorsProvider =
 /// folder, files are deduplicated on [AutoUploadFile.key] (first config
 /// wins). A folder whose grant is gone contributes nothing here; the
 /// settings screen surfaces that state.
+///
+/// Files a keep-after-upload folder has already sent are left out; files
+/// whose post-upload delete failed stay in, carrying their error badge.
 final pendingFilesProvider = FutureProvider<List<PendingFile>>((ref) async {
   final configs = await ref.watch(folderConfigsProvider.future);
+  final store = await ref.watch(autoUploadStoreProvider.future);
+  final uploaded = store.readUploadedFiles();
   final out = <PendingFile>[];
   final seen = <String>{};
   for (final config in configs) {
@@ -247,6 +255,10 @@ final pendingFilesProvider = FutureProvider<List<PendingFile>>((ref) async {
       try {
         final stat = await f.stat();
         if (stat == null) continue;
+        if (!config.deleteAfterUpload &&
+            uploadedSignatureMatches(uploaded[f.key], stat.uploadSignature)) {
+          continue;
+        }
         out.add(PendingFile(
           file: f,
           dateTime: resolveDateTime(f.name, stat.modified, config),

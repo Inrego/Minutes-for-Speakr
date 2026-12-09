@@ -25,6 +25,10 @@ class AutoUploadFileStat {
   const AutoUploadFileStat({required this.size, required this.modified});
   final int size;
   final DateTime modified;
+
+  /// `size:mtimeMs` identity stored in the already-uploaded record. See
+  /// `uploadedSignatureMatches` in the settings store.
+  String get uploadSignature => '$size:${modified.millisecondsSinceEpoch}';
 }
 
 /// One candidate recording in a watched folder, independent of how the
