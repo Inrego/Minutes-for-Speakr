@@ -631,19 +631,21 @@ class RecordingController extends StateNotifier<RecordingState> {
 
   /// The recorder stopped capturing while the session thought it was
   /// live. Freeze the clock and meter and point the user at Save, which
-  /// uploads the file the recorder left behind (see [SessionFile]).
+  /// uploads the file the recorder left behind (see [SessionFile]), or
+  /// at Discard when the recorder could not keep a file.
   void _onRecorderFailed(String reason) {
     _healthTimer?.cancel();
     _healthTimer = null;
     _ticker?.cancel();
     _ticker = null;
     _unsubscribeAudioLevel();
-    final sentence = RegExp(r'[.!?]$').hasMatch(reason) ? reason : '$reason.';
     state = state.copyWith(
       recorderFailed: true,
       audioLevel: 0.0,
-      error: '$sentence Nothing more is being recorded. Tap Save to upload '
-          'what was captured.',
+      error: RecorderHealth.failureMessage(
+        reason,
+        captureSaved: _sessionFile.hasStartedFile,
+      ),
     );
   }
 

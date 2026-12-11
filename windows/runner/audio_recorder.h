@@ -146,6 +146,14 @@ class SpeakrAudioRecorder {
   HANDLE setup_done_event_ = nullptr;
   std::atomic<bool> setup_ok_{false};
 
+  // Set by the worker as its last step. getError reports a mid-session
+  // error only after this, once the partial file is finalized or gone.
+  std::atomic<bool> worker_exited_{false};
+
+  // The worker failed mid-session but finalized the audio captured so
+  // far and left it on disk (issue #16); Stop() returns its path.
+  std::atomic<bool> partial_kept_{false};
+
   // Cached result of the Windows build-number probe used by
   // `SupportsProcessLoopback`. 0 = uncomputed, 1 = no, 2 = yes.
   std::atomic<int> process_loopback_supported_{0};

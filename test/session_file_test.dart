@@ -86,4 +86,30 @@ void main() {
     expect(session.finishedPath, isNull);
     expect(await session.finish(() async => null), isNull);
   });
+
+  test('hasStartedFile tells whether the recorder kept a non-empty file',
+      () async {
+    final session = SessionFile();
+    expect(session.hasStartedFile, isFalse);
+
+    session.begin(await writeFile('speakr_5.m4a', [1, 2, 3]));
+    expect(session.hasStartedFile, isTrue);
+
+    session.begin(await writeFile('speakr_6.m4a', const []));
+    expect(session.hasStartedFile, isFalse);
+
+    session.begin('${dir.path}${Platform.pathSeparator}gone.m4a');
+    expect(session.hasStartedFile, isFalse);
+  });
+
+  test('stop after a mid-session error returns the kept partial file',
+      () async {
+    // Windows' recorder used to delete the partial file on a mid-session
+    // error and answer stop with an error; it now finalizes the file and
+    // returns its path, so Save uploads what was captured (issue #16).
+    final path = await writeFile('speakr_7.m4a', [1, 2, 3]);
+    final session = SessionFile()..begin(path);
+    expect(session.hasStartedFile, isTrue);
+    expect(await session.finish(() async => path), path);
+  });
 }

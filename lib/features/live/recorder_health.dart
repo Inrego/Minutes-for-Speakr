@@ -29,6 +29,22 @@ class RecorderHealth {
   /// Message shown when the recorder stopped without giving a reason.
   static const stoppedMessage = 'The recorder stopped unexpectedly.';
 
+  /// The text shown when the session failed for [reason]. Save is only
+  /// offered when [captureSaved]: the recorder left a non-empty file
+  /// behind. Both native recorders keep the audio captured up to a
+  /// mid-session error, but if it could not be finalized the file is
+  /// gone and Save would fail.
+  static String failureMessage(String reason, {required bool captureSaved}) {
+    final trimmed = reason.trim();
+    final sentence =
+        RegExp(r'[.!?]$').hasMatch(trimmed) ? trimmed : '$trimmed.';
+    return captureSaved
+        ? '$sentence Nothing more is being recorded. Tap Save to upload '
+            'what was captured.'
+        : '$sentence Nothing more is being recorded, and the audio captured '
+            'so far could not be saved. Tap Discard to close the session.';
+  }
+
   int _session = 0;
   bool _active = false;
   int? _probingSession;
