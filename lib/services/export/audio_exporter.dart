@@ -120,7 +120,7 @@ class AndroidShareExporter implements AudioExporter {
 
   @override
   Future<void> releaseStagingDir(Directory dir) async {
-    // Kept until the next prepareShareDir(); see the plugin.
+    // Kept for the receiving app; the plugin prunes it once it is stale.
   }
 }
 
