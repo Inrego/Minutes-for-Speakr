@@ -202,6 +202,49 @@ final folderConfigsControllerProvider = Provider<FolderConfigsController>(
   (ref) => FolderConfigsController(ref),
 );
 
+/// Counts the files in [config]'s folder that were uploaded on an earlier
+/// scan and kept on disk: exactly the ones the next scan deletes if
+/// `deleteAfterUpload` is switched on. Returns null when the folder cannot
+/// be listed, so the caller can warn without a number.
+Future<int?> countKeptUploadedFiles(
+  FolderUploadConfig config,
+  AutoUploadSettingsStore store,
+) async {
+  final uploaded = store.readUploadedFiles();
+  if (uploaded.isEmpty || !config.hasFolder) return 0;
+  final List<AutoUploadFile> files;
+  try {
+    files = await listCandidateFiles(config);
+  } catch (_) {
+    return null;
+  }
+  var count = 0;
+  for (final f in files) {
+    final stored = uploaded[f.key];
+    if (stored == null) continue;
+    try {
+      final stat = await f.stat();
+      if (stat != null &&
+          uploadedSignatureMatches(stored, stat.uploadSignature)) {
+        count++;
+      }
+    } catch (_) {
+      // Unreadable now; the worker would skip it too.
+    }
+  }
+  return count;
+}
+
+/// What the folder editor calls before switching `deleteAfterUpload` on.
+/// A provider so widget tests can stub the filesystem walk.
+final keptUploadedFileCounterProvider =
+    Provider<Future<int?> Function(FolderUploadConfig)>((ref) {
+  return (config) async {
+    final store = await ref.read(autoUploadStoreProvider.future);
+    return countKeptUploadedFiles(config, store);
+  };
+});
+
 /// One pending file in the Library list, paired with the folder config
 /// it was discovered under so per-folder defaults flow through to the
 /// upload call.
