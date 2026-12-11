@@ -320,6 +320,57 @@ class _FolderUploadEditScreenState
         .setFolder(widget.configId, result.isEmpty ? null : result);
   }
 
+  /// Switching a keep-files folder to delete-after-upload makes the next
+  /// scan delete every file it already uploaded and kept, all at once, so
+  /// that direction asks first when there is anything to delete.
+  Future<void> _setDeleteAfterUpload(FolderUploadConfig config, bool v) async {
+    final controller = ref.read(folderConfigsControllerProvider);
+    if (v && !config.deleteAfterUpload) {
+      final count = await ref.read(keptUploadedFileCounterProvider)(config);
+      if (!mounted) return;
+      if (count != 0 && await _confirmDeleteKept(count) != true) return;
+    }
+    await controller.setDeleteAfterUpload(config.id, v);
+  }
+
+  Future<bool?> _confirmDeleteKept(int? count) {
+    final what = switch (count) {
+      null => 'Recordings in this folder that were already uploaded and '
+          'kept',
+      1 => '1 recording in this folder was already uploaded and kept. It',
+      _ => '$count recordings in this folder were already uploaded and '
+          'kept. They',
+    };
+    return showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: SpeakrColors.bg,
+        title: Text(
+          'Delete uploaded recordings?',
+          style: SpeakrText.serif(size: 20),
+        ),
+        content: Text(
+          '$what will be deleted from this device on the next scan. '
+          'The copies on Speakr are not affected.',
+          style: SpeakrText.sans(size: 13, color: SpeakrColors.ink2),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: const Text(
+              'Turn on',
+              style: TextStyle(color: SpeakrColors.danger),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _confirmDelete(FolderUploadConfig config) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -518,11 +569,11 @@ class _FolderUploadEditScreenState
                       subtitle: config.deleteAfterUpload
                           ? 'The local file is removed once Speakr has it.'
                           : 'Files stay in the folder; uploaded ones are '
-                              'remembered and not sent again.',
+                              'remembered and not sent again. Turning this '
+                              'on deletes those already-uploaded files on '
+                              'the next scan.',
                       toggleValue: config.deleteAfterUpload,
-                      onToggle: (v) => ref
-                          .read(folderConfigsControllerProvider)
-                          .setDeleteAfterUpload(config.id, v),
+                      onToggle: (v) => _setDeleteAfterUpload(config, v),
                     ),
                     SettingsRow(
                       label: 'Auto-delete shorter than',
