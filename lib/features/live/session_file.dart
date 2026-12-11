@@ -29,8 +29,10 @@ class SessionFile {
   /// When the recorder reports no path, falls back to the path the session
   /// started with if a non-empty file is there. Both native recorders
   /// return null only when they were no longer running (the file is
-  /// already finalized) or when the encoder failed (they delete the file
-  /// then), so a file that still exists is the finished recording.
+  /// already finalized) or when the encoder could not finalize anything
+  /// (they delete the file then), so a file that still exists is the
+  /// finished recording. A mid-session error alone does not lose the
+  /// file: the recorders finalize and keep what was captured.
   Future<String?> finish(Future<String?> Function() stopRecorder) async {
     final done = _finishedPath;
     if (done != null) return done;
@@ -45,13 +47,20 @@ class SessionFile {
     _finishedPath = null;
   }
 
-  Future<String?> _existingStartedFile() async {
+  /// Whether the file the session started with exists and is non-empty.
+  /// After the recorder failed mid-session, this tells whether it kept
+  /// the audio captured so far (Save works) or deleted it.
+  bool get hasStartedFile {
     final path = _startedPath;
-    if (path == null) return null;
+    if (path == null) return false;
     try {
       final file = File(path);
-      if (await file.exists() && await file.length() > 0) return path;
-    } catch (_) {}
-    return null;
+      return file.existsSync() && file.lengthSync() > 0;
+    } catch (_) {
+      return false;
+    }
   }
+
+  Future<String?> _existingStartedFile() async =>
+      hasStartedFile ? _startedPath : null;
 }

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -179,6 +181,39 @@ void main() {
       expect(s.error, contains('microphone stopped'));
       c.dispose();
     });
+
+    // A mid-session error keeps the captured audio on disk; only then
+    // may the screen point at Save. Without a file, Save would fail.
+    for (final kept in [true, false]) {
+      testWidgets(
+          'a failed session ${kept ? 'offers' : 'does not offer'} Save '
+          'when the partial file is ${kept ? 'kept' : 'gone'}',
+          (tester) async {
+        final dir = Directory.systemTemp.createTempSync('reattach_test');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final path = '${dir.path}${Platform.pathSeparator}speakr_8.m4a';
+        if (kept) File(path).writeAsBytesSync([1, 2, 3]);
+        mockChannel((call) => switch (call.method) {
+              'activeSession' => {'path': path},
+              'isRecording' => true,
+              'getError' => 'WriteSample failed.',
+              'getLevel' => 0.0,
+              _ => false,
+            });
+        final c = makeContainer();
+        await c.read(recordingControllerProvider.notifier).recorderReady;
+        await tester.pump(const Duration(seconds: 4));
+        final s = c.read(recordingControllerProvider);
+        expect(s.recorderFailed, isTrue);
+        if (kept) {
+          expect(s.error, contains('Tap Save'));
+        } else {
+          expect(s.error, isNot(contains('Save')));
+          expect(s.error, contains('could not be saved'));
+        }
+        c.dispose();
+      });
+    }
 
     test('start adopts a running session instead of starting another',
         () async {

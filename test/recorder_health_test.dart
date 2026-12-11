@@ -129,4 +129,21 @@ void main() {
       expect(await health.check(_probe()), isNull);
     });
   });
+
+  group('failureMessage', () {
+    test('points at Save when the recorder kept the captured audio', () {
+      final m = RecorderHealth.failureMessage('WriteSample failed.',
+          captureSaved: true);
+      expect(m, startsWith('WriteSample failed. '));
+      expect(m, contains('Tap Save to upload what was captured.'));
+    });
+
+    test('does not promise Save when the file could not be kept', () {
+      final m = RecorderHealth.failureMessage('Sink writer finalize failed',
+          captureSaved: false);
+      expect(m, startsWith('Sink writer finalize failed. '));
+      expect(m, isNot(contains('Save')));
+      expect(m, contains('could not be saved'));
+    });
+  });
 }

@@ -821,8 +821,12 @@ void SpeakrAudioRecorder::HandleMethodCall(
   if (name == "getError") {
     // Why a running session stopped capturing (the worker records the
     // error and exits while running_ stays true until Stop), so Dart can
-    // warn during the session rather than at Save (issue #16).
-    if (running_.load() && !stop_requested_.load()) {
+    // warn during the session rather than at Save (issue #16). Reported
+    // only once the worker has exited, i.e. after it finalized and kept
+    // (or deleted) the partial file, so Dart can tell which happened by
+    // looking at the file.
+    if (running_.load() && !stop_requested_.load() &&
+        worker_exited_.load()) {
       std::lock_guard<std::mutex> lock(error_mu_);
       if (!last_error_.empty()) {
         result->Success(EncodableValue(last_error_));
@@ -982,6 +986,8 @@ bool SpeakrAudioRecorder::Start(const std::string& path, bool mic_enabled,
   paused_.store(false);
   stop_requested_.store(false);
   setup_ok_.store(false);
+  worker_exited_.store(false);
+  partial_kept_.store(false);
   last_level_bits_.store(DoubleToBits(0.0));
   {
     std::lock_guard<std::mutex> lock(error_mu_);
@@ -1017,11 +1023,15 @@ std::string SpeakrAudioRecorder::Stop(std::string* out_error) {
   if (worker_.joinable()) worker_.join();
   running_.store(false);
   std::lock_guard<std::mutex> lock(error_mu_);
-  if (!last_error_.empty()) {
-    // Worker bailed mid-recording; the partial m4a is already deleted.
+  if (!last_error_.empty() && !partial_kept_.load()) {
+    // The worker bailed and could not finalize anything worth keeping;
+    // the file is already deleted.
     if (out_error) *out_error = last_error_;
     return {};
   }
+  // Either a clean stop, or the worker hit an error mid-session but
+  // finalized what it had captured (issue #16): hand that file to Save.
+  // Dart already learned the error through getError.
   return output_path_;
 }
 
@@ -1238,6 +1248,8 @@ void SpeakrAudioRecorder::RunWorker() {
     SafeRelease(&out_type);
     SafeRelease(&in_type);
     SafeRelease(&writer);
+    // Start-up failure: nothing was captured, so drop the empty file.
+    DeleteFileW(wpath.c_str());
     video.reset();
     SafeRelease(&enumer);
     SetEvent(setup_done_event_);
@@ -1253,6 +1265,7 @@ void SpeakrAudioRecorder::RunWorker() {
   if (FAILED(hr)) {
     record_error("Mic IAudioClient::Start failed.");
     SafeRelease(&writer);
+    DeleteFileW(wpath.c_str());
     video.reset();
     SafeRelease(&enumer);
     SetEvent(setup_done_event_);
@@ -1560,8 +1573,16 @@ void SpeakrAudioRecorder::RunWorker() {
     had_error = !last_error_.empty();
   }
   if (had_error) {
-    // Best-effort cleanup of the partial m4a so we don't upload it.
-    DeleteFileW(wpath.c_str());
+    if (SUCCEEDED(fin) && chunks_written > 0) {
+      // Mid-session failure (issue #16): the sink writer finalized what
+      // was captured up to the error into a playable file. Keep it so
+      // Save can upload it; Stop() returns its path.
+      partial_kept_.store(true);
+    } else {
+      // Nothing playable: the encoder could not finalize, or no audio
+      // was ever written. Best-effort cleanup so we don't upload it.
+      DeleteFileW(wpath.c_str());
+    }
   }
 
   // Worker exiting → meter should read silent on the next poll.
@@ -1573,4 +1594,6 @@ void SpeakrAudioRecorder::RunWorker() {
   MFShutdown();
   if (task) AvRevertMmThreadCharacteristics(task);
   if (co_init) CoUninitialize();
+  // Publish the error to getError only now that the file is final.
+  worker_exited_.store(true);
 }
