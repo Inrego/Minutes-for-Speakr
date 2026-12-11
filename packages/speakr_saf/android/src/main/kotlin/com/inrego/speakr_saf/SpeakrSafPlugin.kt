@@ -334,19 +334,15 @@ class SpeakrSafPlugin :
     // ── Share sheet ───────────────────────────────────────────────────────────
 
     /**
-     * Empties `<cache>/speakr_share/` and returns a fresh sub-directory to
-     * stage one export in. Earlier exports are only cleared here (not when
-     * the share sheet closes) because the receiving app may read the file
-     * lazily after we hand it over; the cache location lets Android purge
-     * leftovers under storage pressure.
+     * Returns a fresh, uniquely named folder under `<cache>/speakr_share/` to
+     * stage one export in, so concurrent exports never collide. Earlier
+     * exports are left alone until they are an hour old (see ShareStaging):
+     * the receiving app may read the file lazily after we hand it over, even
+     * while the user starts another export. The cache location also lets
+     * Android purge leftovers under storage pressure.
      */
-    private fun prepareShareDir(): File {
-        val root = SpeakrShareProvider.shareRoot(context)
-        root.deleteRecursively()
-        val dir = File(root, System.currentTimeMillis().toString())
-        if (!dir.mkdirs()) throw java.io.IOException("Could not create $dir")
-        return dir
-    }
+    private fun prepareShareDir(): File =
+        ShareStaging.newExportDir(SpeakrShareProvider.shareRoot(context))
 
     /**
      * Opens the share sheet for [file] under [name] (default: its own

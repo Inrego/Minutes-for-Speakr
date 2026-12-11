@@ -147,9 +147,10 @@ class SpeakrSaf {
     }
   }
 
-  /// Empties the app's share staging area and returns a fresh directory to
-  /// put one file in before calling [shareFile]. Files staged there stay
-  /// readable by the share target until the next call.
+  /// Returns a fresh, uniquely named directory in the app's share staging
+  /// area to put one file in before calling [shareFile]. Each call gets its
+  /// own directory, so concurrent exports never clobber each other; staged
+  /// files stay readable by the share target for at least an hour.
   static Future<String> prepareShareDir() async {
     final path = await _channel.invokeMethod<String>('prepareShareDir');
     if (path == null) {
