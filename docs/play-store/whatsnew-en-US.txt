@@ -1,0 +1,6 @@
+• Recordings are kept safe: saved to durable storage, survive the app being closed, and unsaved recordings can be recovered
+• Warning on screen if the recorder stops during a session
+• "Save as…" to share recording audio to other apps
+• Works with servers using your own (user-installed) certificate authority
+• Recording details open on more server setups
+• Per-folder option to delete recordings after auto-upload

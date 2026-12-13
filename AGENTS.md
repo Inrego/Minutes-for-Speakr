@@ -69,6 +69,12 @@ flutter build windows --debug
 flutter build apk --debug --target-platform android-arm64
 ```
 
+## Releasing
+
+1. Bump `version:` in `pubspec.yaml` and update [`docs/play-store/whatsnew-en-US.txt`](docs/play-store/whatsnew-en-US.txt) (Play release notes, max 500 characters).
+2. Push an annotated tag `vX.Y.Z`. [`release.yml`](.github/workflows/release.yml) builds Android + Windows, publishes a GitHub Release, and uploads the AAB to Google Play **open testing** (`beta`) via [`tools/play_upload.py`](tools/play_upload.py), which sends it for review.
+3. Production is a deliberate manual step: promote the open-testing release in Play Console. The CI service account (`PLAY_SERVICE_ACCOUNT_JSON` secret) only has "Release apps to testing tracks".
+
 ## Pitfalls (do not relearn these)
 
 1. **Do not add `riverpod_generator`, `riverpod_annotation`, `riverpod_lint`, or `custom_lint`.** They pull `analyzer_plugin 0.12.0`, which is incompatible with `analyzer >=7.6` and breaks `build_runner` on Dart 3.11. All providers are hand-written. If you genuinely need codegen, first check whether the analyzer ecosystem has caught up.
