@@ -227,6 +227,43 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
+  # Google Play: only on tag pushes. Uploads the AAB to the Open testing track
+  # (API name "beta") with docs/play-store/whatsnew-en-US.txt as release notes
+  # and sends it for review. Production releases stay a manual step in Play
+  # Console (promote the open-testing release). Needs the repository secret
+  # PLAY_SERVICE_ACCOUNT_JSON: a service-account key with "Release apps to
+  # testing tracks" on the app (Play Console > Users and permissions).
+  # ---------------------------------------------------------------------------
+  play:
+    name: Google Play (open testing)
+    needs: [version, android]
+    if: needs.version.outputs.is_release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      RUN_NUMBER: ${{ needs.version.outputs.run_number }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: dist
+
+      - name: Upload to Play open testing
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: >
+          python3 tools/play_upload.py
+          com.inrego.speakr_app
+          "dist/MinutesForSpeakr-$VERSION.aab"
+          beta
+          docs/play-store/whatsnew-en-US.txt
+          "$RUN_NUMBER ($VERSION)"
+
+  # ---------------------------------------------------------------------------
   # Publish: only on tag pushes. Pulls every artifact and attaches them to a
   # GitHub Release named for the tag. Manual dispatch builds skip this.
   # ---------------------------------------------------------------------------
